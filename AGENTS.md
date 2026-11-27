@@ -62,7 +62,7 @@ Makefile stops at parse time with `usage: make <verb> claude|codex`. Bare `make`
   the `make sandbox` flow for any other project: stages the kit from this repo, creates
   `jarvis-engineer-<dir>` (`jarvis-engineer-<dir>-codex` for Codex) with the current directory as the
   workspace and attaches. An existing sandbox is re-attached, never replaced, unless `--recreate`. Credentials
-  come from this repo's `.env` (or `--env-file` / `$JARVIS_ENV_FILE`). `--publish PORT|HOST:PORT`
+  come from `--env-file`, else `$JARVIS_ENV_FILE`, else the workspace's `.env`, else this repo's `.env`. `--publish PORT|HOST:PORT`
   (repeatable; `PORT` means `PORT:PORT`) runs `sbx port publish` right after `sbx create`, so the
   host's ZAP daemon can reach an API in the sandbox; it is ignored, with a note, when re-attaching to
   an existing sandbox. Symlink it onto PATH:

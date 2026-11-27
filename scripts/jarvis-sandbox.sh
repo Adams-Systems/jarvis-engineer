@@ -14,8 +14,8 @@
 #   workspace         directory to mount (default: the current directory)
 #   --name NAME       sandbox name (default: jarvis-engineer-<dir>, or
 #                     jarvis-engineer-<dir>-codex for codex)
-#   --env-file FILE   credentials passed at create time (default: .env in this
-#                     repo, or $JARVIS_ENV_FILE)
+#   --env-file FILE   credentials passed at create time. Default, first match:
+#                     $JARVIS_ENV_FILE, .env in the workspace, .env in this repo
 #   --recreate        remove an existing sandbox of that name first
 #   --detach          create without attaching
 #   --publish PORT|HOST:PORT   publish a sandbox port on the host's loopback at
@@ -52,7 +52,7 @@ usage() {
 
 agent=''
 name=''
-env_file="${JARVIS_ENV_FILE:-$repo/.env}"
+env_file="${JARVIS_ENV_FILE:-}"
 recreate=0
 detach=0
 dry=0
@@ -141,6 +141,15 @@ run() {
 		"$@"
 	fi
 }
+
+# No explicit choice: the project's own .env, else this repo's.
+if [[ -z "$env_file" ]]; then
+	if [[ -f "$workspace/.env" ]]; then
+		env_file="$workspace/.env"
+	else
+		env_file="$repo/.env"
+	fi
+fi
 
 if [[ -f "$env_file" ]]; then
 	env_args=(--env-file "$env_file")

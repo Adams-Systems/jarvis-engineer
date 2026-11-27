@@ -135,6 +135,36 @@ status=$?
 expect "--publish without a value exits 2" "status=2" "status=$status"
 expect "--publish without a value prints usage" "Usage: jarvis-sandbox" "$out"
 
+# --- the env file: --env-file, $JARVIS_ENV_FILE, the project's .env, then this repo's
+# launch_default <workspace> [env...] -- like launch, but passes no --env-file.
+launch_default() {
+	local ws="$1"
+	shift
+	out="$(env "$@" STUB_LOG="$work/calls" PATH="$work/bin:$PATH" /bin/bash "$script" claude --dry-run \
+		--name probe "$ws" 2>&1)"
+	status=$?
+	plan="$(printf '%s\n' "$out" | grep '^+ ' || true)"
+}
+
+mkdir "$work/with-env" "$work/without-env"
+: >"$work/with-env/.env"
+: >"$work/explicit.env"
+
+launch_default "$work/with-env"
+expect "the project's .env is the default when it exists" "--env-file $work/with-env/.env" "$plan"
+
+launch_default "$work/without-env"
+expect "without a project .env it falls back to this repo's .env" "$repo/.env" "$out"
+expect_not "the fallback does not use the workspace" "$work/without-env/.env" "$out"
+
+launch_default "$work/with-env" JARVIS_ENV_FILE="$work/explicit.env"
+expect "\$JARVIS_ENV_FILE beats the project's .env" "--env-file $work/explicit.env" "$plan"
+expect_not "\$JARVIS_ENV_FILE leaves the project's .env unused" "$work/with-env/.env" "$plan"
+
+out="$(STUB_LOG="$work/calls" PATH="$work/bin:$PATH" /bin/bash "$script" claude --dry-run \
+	--name probe --env-file "$work/explicit.env" "$work/with-env" 2>&1)"
+expect "--env-file beats the project's .env" "--env-file $work/explicit.env" "$out"
+
 launch -h
 expect "the usage documents --publish" "--publish PORT|HOST:PORT" "$out"
 
