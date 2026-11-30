@@ -38,27 +38,33 @@ const REVIEWERS = {
 const DOCS_PATH = /^docs\/|\.md$/
 const INSTRUCTION_PATH = /(^|\/)(\.claude|shared|agents|skills)\/|(^|\/)(CLAUDE|AGENTS|ROLE|SKILL)\.md$/
 const SQL_PATH = /\.sql$|(^|\/)(migrations?|schema|db|database|sql|queries)(\/|$)/
+const CONTAINER_PATTERN = String.raw`(^|/)(Dockerfile[^/]*|[^/]+\.dockerfile|\.dockerignore|(docker-)?compose[^/]*\.ya?ml)$|(^|/)agent/[^/]+/[^/]+\.ya?ml$`
+const CONTAINER_PATH = new RegExp(CONTAINER_PATTERN)
 
 const BASE_PROBE = String.raw`base=$(git merge-base HEAD origin/HEAD 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD origin/master 2>/dev/null || git merge-base HEAD '@{upstream}' 2>/dev/null) || base=HEAD`
+const UNBORN_HEAD_BASE = String.raw`git rev-parse --verify -q HEAD >/dev/null || base=$(git hash-object -t tree /dev/null)`
 const SQL_CONTENT_PROBE = String.raw`{ git diff -U0 "$base" -- . ':!*.md' | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---) '; git ls-files -z --others --exclude-standard -- . ':!*.md' | xargs -0 cat | sed 's/^/+/'; } |
   grep -Eio '(select .* from|insert into|update .* set|delete from|create (table|index)|alter table|drop (table|index)|database/sql|sqlx|gorm|pgx|sqlc|QueryContext|ExecContext|BeginTx|\.(Query|QueryRow|Exec|Prepare)(Context)?\(|^[+-][[:space:]]*(select|update|insert|where|join)[[:space:]])' | sort -u | head -n 20`
 
 // The script has no shell, so a cheap agent runs the probe. Routing uses the
-// files git reports, not only the coder's self-reported list.
+// files git reports, not only the coder's self-reported list. CTR lines are
+// the container surface (the policy's `ct=`), minus markdown files.
 const PROBE_COMMAND = `git rev-parse --git-dir >/dev/null 2>&1 || { echo "probe: not a git repository"; exit 1; }
 ${BASE_PROBE}
-git rev-parse --verify -q HEAD >/dev/null || base=$(git hash-object -t tree /dev/null)
+${UNBORN_HEAD_BASE}
 echo "BASE $base"
 { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u | sed 's/^/FILE /'
+{ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u | grep -v '\\.md$' | grep -E '${CONTAINER_PATTERN}' | sed 's/^/CTR /'
 ${SQL_CONTENT_PROBE} | sed 's/^/SQL /'`
 
 const PROBE_SCHEMA = {
     type: 'object',
-    required: ['exitCode', 'base', 'files', 'sqlMatches'],
+    required: ['exitCode', 'base', 'files', 'containerPaths', 'sqlMatches'],
     properties: {
         exitCode: {type: 'integer', description: 'the exit status of the command'},
         base: {type: 'string', description: 'the text after "BASE ", verbatim'},
         files: {type: 'array', items: {type: 'string'}, description: 'the text after each "FILE ", verbatim'},
+        containerPaths: {type: 'array', items: {type: 'string'}, description: 'the text after each "CTR ", verbatim'},
         sqlMatches: {type: 'array', items: {type: 'string'}, description: 'the text after each "SQL ", verbatim'},
     },
 }
@@ -142,17 +148,24 @@ function isDocsPath(p) {
     return DOCS_PATH.test(p) && !INSTRUCTION_PATH.test(p)
 }
 
+function isContainerPath(p) {
+    return !/\.md$/.test(p) && CONTAINER_PATH.test(p)
+}
+
 function routeByPath(files) {
     const paths = [...new Set(files.map(normalizePath).filter(Boolean))]
     return {
+        paths,
+        containerPaths: paths.filter(isContainerPath),
         docsOnly: paths.length > 0 && paths.every(isDocsPath),
         sqlPaths: paths.filter(p => SQL_PATH.test(p)),
     }
 }
 
 // Findings from one reviewer are never merged with each other. Across
-// reviewers, findings merge on file + start line + defect class; without a
-// line, the normalized issue text must match too. The wording of the reviewer
+// reviewers, findings merge on file + start line, whatever each reviewer calls
+// the defect class; without a line, file + category + normalized issue text
+// must match. The wording of the reviewer
 // first in owner order (security, database, code) is kept, at the highest
 // severity given; the others ride along as alsoReportedBy so the coder sees
 // every finding. `results` arrive in owner order.
@@ -164,7 +177,7 @@ function mergeFindings(results) {
             const dedupeKey =
                 f.line == null
                     ? `${normalizePath(f.file)}::-::${normalizeText(f.category)}::${normalizeText(f.issue)}`
-                    : `${normalizePath(f.file)}::${f.line}::${normalizeText(f.category)}`
+                    : `${normalizePath(f.file)}::${f.line}`
             const kept = merged.find(m => m.dedupeKey === dedupeKey && !m.reviewers.includes(key))
             if (!kept) {
                 merged.push({dedupeKey, reviewers: [key], finding: {...f, reviewer: key, alsoReportedBy: []}})
@@ -208,8 +221,9 @@ for (let round = 1; round <= MAX_ROUNDS; round++) {
             REVIEW FINDINGS:
             ${formatFindings(previous.findings)}
 
-            Address every CRITICAL, HIGH, and MEDIUM finding. You may decline a LOW finding.
-            List each declined finding by ID, with a one-line cause.
+            Address every finding, of every severity: approval requires zero findings.
+            If a finding is genuinely wrong, say so in your summary with its finding number and the cause,
+            so the reviewer can drop it.
 
             Apply only the requested fixes. Do not expand scope. Return the files you changed.`
         : `
@@ -264,7 +278,7 @@ Do not interpret, edit or extend it.
 ${PROBE_COMMAND}
 \`\`\`
 
-exitCode is the command's exit status; base is the text after "BASE "; files and sqlMatches are the texts after each "FILE " and "SQL " line.`,
+exitCode is the command's exit status; base is the text after "BASE "; files, containerPaths and sqlMatches are the texts after each "FILE ", "CTR " and "SQL " line.`,
             {
                 agentType: 'general-purpose',
                 label: `probe-r${round}`,
@@ -285,13 +299,28 @@ exitCode is the command's exit status; base is the text after "BASE "; files and
     let selected
     let base
     let databaseReason
+    let containerPaths
     if (!probe) {
         // Without git's file list neither docs-only nor "no SQL" can be shown.
         selected = ['security', 'database', 'code']
         base = null
         databaseReason = 'probe returned no result; every reviewer runs'
+        containerPaths = routeByPath(changedFiles).containerPaths
     } else {
-        const route = routeByPath([...changedFiles, ...(probe.files || [])])
+        const route = routeByPath([...changedFiles, ...(probe.files || []), ...(probe.containerPaths || [])])
+        if (!route.paths.length) {
+            log(`Round ${round}: no changed files; coder produced no changes`)
+            history.push({round, files: implemented.files, coder: implemented.summary, reviewers: [], verdict: 'no changes'})
+            return {
+                status: 'failed',
+                reason: 'coder produced no changes',
+                rounds: round,
+                summary: implemented.summary,
+                files: changedFiles,
+                history,
+            }
+        }
+        containerPaths = route.containerPaths
         if (route.docsOnly) {
             log(`Round ${round}: docs-only change; no reviewer run`)
             history.push({round, files: implemented.files, coder: implemented.summary, reviewers: [], verdict: 'docs-only'})
@@ -319,17 +348,19 @@ exitCode is the command's exit status; base is the text after "BASE "; files and
     log(
         `Round ${round}: reviewers ${runLine}. security and code: non-docs change. database: ${
             databaseReason || 'no SQL path or content match, skipped'
-        }`,
+        }. container surface: ${containerPaths.join(', ') || 'none'}`,
     )
 
     const baseBlock = base
         ? `Review \`git diff ${base}\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
-        : `Compute the base with \`${BASE_PROBE}\`, then review \`git diff "$base"\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
+        : `Compute the base with \`${BASE_PROBE}\` followed by \`${UNBORN_HEAD_BASE}\`, then review \`git diff "$base"\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
 
     phase('Review')
 
     const results = await parallel(
         selected.map(key => () => {
+            const containerBlock =
+                key === 'security' && containerPaths.length ? `\n        Container surface: ${containerPaths.join(' ')}\n` : ''
             const prior = previous ? (previous.findings || []).filter(f => f.reviewer === key) : []
             const priorBlock = prior.length
                 ? `
@@ -360,8 +391,11 @@ exitCode is the command's exit status; base is the text after "BASE "; files and
         ${changedFiles.join(', ')}
 
         Reviewers in this run: ${runLine}
-        ${priorBlock}
+        ${containerBlock}${priorBlock}
         Inspect the actual diff/files, not just the summary.
+
+        Your answer is the structured schema. Empty \`findings\` with approved=true is the equivalent of
+        "No actionable issues found."; any finding means approved=false.
         `,
                 {
                     agentType: REVIEWERS[key].agentType,
