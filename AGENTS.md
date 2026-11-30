@@ -353,23 +353,35 @@ hook environments deny-by-default, so each step still declares what it reads; th
 not include `~/.local/bin`.
 
 Review on Claude Code is a fan-out, not one generalist pass. `shared/role/delegation.claude.md`
-(appended to `ROLE.md`) tells the orchestrator not to use `jarvis-reviewer`, and carries a shell
-probe that picks the reviewers from the diff: `jarvis-security-reviewer` (pinned to `opus`) and
-`jarvis-code-reviewer` on every diff that is not docs-only (agent, skill, rule and role markdown
-never counts as docs), plus `jarvis-database-reviewer` (preloads `sql-code-review` and
-`sql-optimization`) when a changed path or an added or removed line looks like SQL. The probe's
-base is the merge-base with the default branch (`origin/HEAD`, then `origin/main`, then
-`origin/master`), then with `@{upstream}`, so pushed branch commits are still reviewed; when it
-falls back to `HEAD` it says committed changes are not reviewed. The reviewers run in parallel and the
-orchestrator merges their findings by owner. The `implement-review-loop` workflow does the same in
-JS: a low-effort `general-purpose` agent runs the same probe (base, git's file list, SQL matches),
-routing uses git's file list together with the coder's, `parallel()` runs the selected reviewers,
-and a round is approved only when every reviewer returns `approved` with no findings (a reviewer
-that returns nothing counts as a rejection; a probe that returns nothing runs all three). The
-probe text in `delegation.claude.md` and the workflow's `BASE_PROBE`, `SQL_CONTENT_PROBE`,
-`SQL_PATH`, `DOCS_PATH` and `INSTRUCTION_PATH` are copies of one rule set: change them together. Its `agentType` values are the frontmatter names (`jarvis-coder`,
-`jarvis-security-reviewer`, ...): the workflow resolves them from the Agent tool's registry, which
-keys agents by `name`.
+(appended to `ROLE.md`) tells the orchestrator not to use `jarvis-reviewer` and to run the
+`review-routing` probe, which picks the reviewers from the diff: `jarvis-security-reviewer` (pinned
+to `opus`) and `jarvis-code-reviewer` on every diff that is not docs-only (agent, skill, rule and
+role markdown never counts as docs), plus `jarvis-database-reviewer` (preloads `sql-code-review` and
+`sql-optimization`) when a changed path or an added or removed line looks like SQL. A docs-only
+change gets no reviewer, on both agents. The reviewers run in parallel and the orchestrator merges
+their findings by owner.
+
+The routing rules live in `shared/skills/review-routing/probe.sh` and nowhere else: the docs-only
+rule, the instruction-file list (`.claude`, `.codex`, `.agents`, `.jarvis`, `shared`, `agents`,
+`skills` directories and `CLAUDE.md`, `AGENTS.md`, `ROLE.md`, `SKILL.md`), the SQL path and content
+triggers, the container-file flag and the base fallback. The base is the merge-base with the default
+branch (`origin/HEAD`, then `origin/main`, then `origin/master`), then with `@{upstream}`, so pushed
+branch commits are still reviewed; when it falls back to `HEAD` it prints `NOTICE base-head`
+(committed changes are not reviewed). `sync-agents.sh` delivers the skill to `~/.claude/skills/` and
+`~/.agents/skills/`; consumers (`delegation.claude.md`, `reviewer.md`, the workflows) call
+`bash <skill>/probe.sh`, never by relying on the exec bit, because `--check` compares bytes, not
+modes. Change the rules in `probe.sh` and its tests (`scripts/test-review-routing.sh`, run by
+`make verify-sync`), not in the consumers.
+
+The `implement-review-loop` workflow does the same in JS: a low-effort `general-purpose` agent runs
+the probe and transcribes its records (`route`, `reviewers`, `reasons`, `notices`, `files`),
+`parallel()` runs the selected reviewers, and a round is approved only when every reviewer returns
+`approved` with no findings (a reviewer that returns nothing counts as a rejection; a probe that
+returns nothing usable runs all three). Routing uses git's file list alone, so a file git does not
+report is not reviewed; if the probe reports no changes after the coder round, the loop returns
+`failed` ("no changes after the coder round"). Its `agentType` values are the frontmatter names
+(`jarvis-coder`, `jarvis-security-reviewer`, ...): the workflow resolves them from the Agent tool's
+registry, which keys agents by `name`.
 
 Two things about the agent files are worth knowing before editing them:
 

@@ -4,7 +4,7 @@ export const meta = {
     whenToUse: 'Implement a task with a coder/reviewers loop until every selected reviewer signs off',
     phases: [
         {title: 'Implement', detail: 'coder writes the change'},
-        {title: 'Route', detail: 'path rules and a SQL content probe select the reviewers'},
+        {title: 'Route', detail: 'the review-routing probe selects the reviewers'},
         {title: 'Review', detail: 'selected reviewers run in parallel; all must approve'},
     ],
 }
@@ -33,39 +33,27 @@ const REVIEWERS = {
     code: {agentType: 'jarvis-code-reviewer', rank: 2},
 }
 
-// Same rules as the trigger probe in the orchestrator's delegation policy
-// (shared/role/delegation.claude.md). Change both together.
-const DOCS_PATH = /^docs\/|\.md$/
-const INSTRUCTION_PATH = /(^|\/)(\.claude|shared|agents|skills)\/|(^|\/)(CLAUDE|AGENTS|ROLE|SKILL)\.md$/
-const SQL_PATH = /\.sql$|(^|\/)(migrations?|schema|db|database|sql|queries)(\/|$)/
-const CONTAINER_PATTERN = String.raw`(^|/)(Dockerfile[^/]*|[^/]+\.dockerfile|\.dockerignore|(docker-)?compose[^/]*\.ya?ml)$|(^|/)agent/[^/]+/[^/]+\.ya?ml$`
-const CONTAINER_PATH = new RegExp(CONTAINER_PATTERN)
-
-const BASE_PROBE = String.raw`base=$(git merge-base HEAD origin/HEAD 2>/dev/null || git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD origin/master 2>/dev/null || git merge-base HEAD '@{upstream}' 2>/dev/null) || base=HEAD`
-const UNBORN_HEAD_BASE = String.raw`git rev-parse --verify -q HEAD >/dev/null || base=$(git hash-object -t tree /dev/null)`
-const SQL_CONTENT_PROBE = String.raw`{ git diff -U0 "$base" -- . ':!*.md' | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---) '; git ls-files -z --others --exclude-standard -- . ':!*.md' | xargs -0 cat | sed 's/^/+/'; } |
-  grep -Eio '(select .* from|insert into|update .* set|delete from|create (table|index)|alter table|drop (table|index)|database/sql|sqlx|gorm|pgx|sqlc|QueryContext|ExecContext|BeginTx|\.(Query|QueryRow|Exec|Prepare)(Context)?\(|^[+-][[:space:]]*(select|update|insert|where|join)[[:space:]])' | sort -u | head -n 20`
-
-// The script has no shell, so a cheap agent runs the probe. Routing uses the
-// files git reports, not only the coder's self-reported list. CTR lines are
-// the container surface (the policy's `ct=`), minus markdown files.
-const PROBE_COMMAND = `git rev-parse --git-dir >/dev/null 2>&1 || { echo "probe: not a git repository"; exit 1; }
-${BASE_PROBE}
-${UNBORN_HEAD_BASE}
-echo "BASE $base"
-{ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u | sed 's/^/FILE /'
-{ git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u | grep -v '\\.md$' | grep -E '${CONTAINER_PATTERN}' | sed 's/^/CTR /'
-${SQL_CONTENT_PROBE} | sed 's/^/SQL /'`
+// The routing rules (docs-only, instruction files, SQL triggers, base) live in
+// the review-routing skill's probe.sh and nowhere else. The script has no
+// shell, so a cheap agent runs it and transcribes its records.
+const PROBE_COMMAND = 'bash "$HOME/.claude/skills/review-routing/probe.sh"'
 
 const PROBE_SCHEMA = {
     type: 'object',
-    required: ['exitCode', 'base', 'files', 'containerPaths', 'sqlMatches'],
+    required: ['exitCode', 'base', 'route', 'reviewers', 'reasons', 'notices', 'files', 'containerPaths'],
     properties: {
         exitCode: {type: 'integer', description: 'the exit status of the command'},
         base: {type: 'string', description: 'the text after "BASE ", verbatim'},
+        route: {type: 'string', description: 'the text after "ROUTE ", verbatim; empty when there is none'},
+        reviewers: {
+            type: 'array',
+            items: {type: 'string'},
+            description: 'the words after "REVIEWERS ", verbatim; empty when the line says none or is absent',
+        },
+        reasons: {type: 'array', items: {type: 'string'}, description: 'the text after each "REASON ", verbatim'},
+        notices: {type: 'array', items: {type: 'string'}, description: 'the text after each "NOTICE ", verbatim'},
         files: {type: 'array', items: {type: 'string'}, description: 'the text after each "FILE ", verbatim'},
-        containerPaths: {type: 'array', items: {type: 'string'}, description: 'the text after each "CTR ", verbatim'},
-        sqlMatches: {type: 'array', items: {type: 'string'}, description: 'the text after each "SQL ", verbatim'},
+        containerPaths: {type: 'array', items: {type: 'string'}, description: 'the text after each "CONTAINER ", verbatim'},
     },
 }
 
@@ -142,24 +130,43 @@ function findingsSignature(findings, missing) {
     return lines.sort().join('\n')
 }
 
-// isDocsPath: docs-shaped and not an instruction file (agents, skills, rules
-// and role prompts grant tools and models, so they get reviewed).
-function isDocsPath(p) {
-    return DOCS_PATH.test(p) && !INSTRUCTION_PATH.test(p)
+// The probe output a model copies carries text from the change under review
+// (file names), so a skip route is accepted only when the copied file list
+// agrees with it: docs-only needs a non-empty list of docs-shaped paths with
+// no instruction-shaped path (any dot-directory included), no-changes needs
+// an empty one. Otherwise the route is ignored and every
+// reviewer runs. The probe stays the owner of the full routing rules; this
+// is only the cheap cross-check that makes the skip fail closed.
+const DOCS_FILE_SHAPE = /^docs\/|\.md$/
+const INSTRUCTION_FILE_SHAPE = /(^|\/)\.[^/]+\/|(^|\/)(shared|agents|skills)\/|(^|\/)(CLAUDE|AGENTS|ROLE|SKILL)\.md$/
+
+function verifiedSkipRoute(probe) {
+    const files = (probe.files || []).map(normalizePath)
+    if (probe.route === 'no-changes') return files.length === 0 ? 'no-changes' : null
+    if (probe.route === 'docs-only') return files.length > 0 && files.every(f => DOCS_FILE_SHAPE.test(f) && !INSTRUCTION_FILE_SHAPE.test(f)) ? 'docs-only' : null
+    return null
 }
 
-function isContainerPath(p) {
-    return !/\.md$/.test(p) && CONTAINER_PATH.test(p)
+// The reviewers the probe selected, in owner order, or null when its answer
+// cannot be trusted (not a review route, a reviewer this script does not know,
+// or security or code missing: probe.sh always selects both, and only database
+// is optional).
+function selectedReviewers(probe) {
+    if (probe.route !== 'review') return null
+    const names = probe.reviewers || []
+    if (!names.every(name => name in REVIEWERS)) return null
+    if (!names.includes('security') || !names.includes('code')) return null
+    return Object.keys(REVIEWERS).filter(key => names.includes(key))
 }
 
-function routeByPath(files) {
-    const paths = [...new Set(files.map(normalizePath).filter(Boolean))]
-    return {
-        paths,
-        containerPaths: paths.filter(isContainerPath),
-        docsOnly: paths.length > 0 && paths.every(isDocsPath),
-        sqlPaths: paths.filter(p => SQL_PATH.test(p)),
-    }
+// The base the probe reported goes into the reviewer prompt as `git diff <base>`,
+// so it is accepted only as HEAD or a full object id (probe.sh prints nothing
+// else), or null when the copied text is anything else.
+const PROBE_BASE_SHAPE = /^(HEAD|[0-9a-f]{40}|[0-9a-f]{64})$/
+
+function probeBase(probe) {
+    const base = String(probe.base == null ? '' : probe.base).trim()
+    return PROBE_BASE_SHAPE.test(base) ? base : null
 }
 
 // Findings from one reviewer are never merged with each other. Across
@@ -278,7 +285,7 @@ Do not interpret, edit or extend it.
 ${PROBE_COMMAND}
 \`\`\`
 
-exitCode is the command's exit status; base is the text after "BASE "; files, containerPaths and sqlMatches are the texts after each "FILE ", "CTR " and "SQL " line.`,
+exitCode is the command's exit status. Transcribe its records: base is the text after "BASE ", route the text after "ROUTE ", reviewers the words after "REVIEWERS " (none for "none"), reasons, notices, files and containerPaths the texts after each "REASON ", "NOTICE ", "FILE " and "CONTAINER " line.`,
             {
                 agentType: 'general-purpose',
                 label: `probe-r${round}`,
@@ -296,52 +303,50 @@ exitCode is the command's exit status; base is the text after "BASE "; files, co
         probe = null
     }
 
-    let selected
-    let base
-    let databaseReason
-    let containerPaths
-    if (!probe) {
-        // Without git's file list neither docs-only nor "no SQL" can be shown.
-        selected = ['security', 'database', 'code']
-        base = null
-        databaseReason = 'probe returned no result; every reviewer runs'
-        containerPaths = routeByPath(changedFiles).containerPaths
+    let selected = null
+    let base = null
+    let databaseReason = ''
+    let containerPaths = []
+    const skipRoute = probe ? verifiedSkipRoute(probe) : null
+    if (skipRoute === 'no-changes') {
+        // A coder that reports done without changing anything is a fault, not an approval.
+        return {
+            status: 'failed',
+            reason: 'no changes after the coder round',
+            rounds: round,
+            summary: implemented.summary,
+            files: changedFiles,
+            history,
+        }
+    }
+    if (skipRoute === 'docs-only') {
+        log(`Round ${round}: docs-only change; no reviewer run`)
+        history.push({round, files: implemented.files, coder: implemented.summary, reviewers: [], verdict: 'docs-only'})
+        return {
+            status: 'docs-only',
+            reason: 'every changed path is docs (docs/ or *.md, no instruction file); no reviewer was run',
+            rounds: round,
+            summary: implemented.summary,
+            files: changedFiles,
+            history,
+        }
+    }
+    if (probe) selected = selectedReviewers(probe)
+    const trustedBase = probe ? probeBase(probe) : null
+    if (!selected || !trustedBase) {
+        // Without a usable probe answer neither docs-only nor "no SQL" can be shown.
+        selected = Object.keys(REVIEWERS)
+        databaseReason = 'probe returned no usable result; every reviewer runs'
     } else {
-        const route = routeByPath([...changedFiles, ...(probe.files || []), ...(probe.containerPaths || [])])
-        if (!route.paths.length) {
-            log(`Round ${round}: no changed files; coder produced no changes`)
-            history.push({round, files: implemented.files, coder: implemented.summary, reviewers: [], verdict: 'no changes'})
-            return {
-                status: 'failed',
-                reason: 'coder produced no changes',
-                rounds: round,
-                summary: implemented.summary,
-                files: changedFiles,
-                history,
-            }
+        base = trustedBase
+        if ((probe.notices || []).includes('base-head')) {
+            log(`Round ${round}: base: HEAD (no upstream found; committed changes not reviewed)`)
         }
-        containerPaths = route.containerPaths
-        if (route.docsOnly) {
-            log(`Round ${round}: docs-only change; no reviewer run`)
-            history.push({round, files: implemented.files, coder: implemented.summary, reviewers: [], verdict: 'docs-only'})
-            return {
-                status: 'docs-only',
-                reason: 'every changed path is docs (docs/ or *.md, no instruction file); no reviewer was run',
-                rounds: round,
-                summary: implemented.summary,
-                files: changedFiles,
-                history,
-            }
-        }
-        base = String(probe.base || '').trim() || 'HEAD'
-        if (base === 'HEAD') log(`Round ${round}: base: HEAD (no upstream found; committed changes not reviewed)`)
-        const sqlMatches = probe.sqlMatches || []
-        databaseReason = route.sqlPaths.length
-            ? `SQL paths: ${route.sqlPaths.join(', ')}`
-            : sqlMatches.length
-              ? `SQL content: ${sqlMatches.join(' | ')}`
-              : ''
-        selected = databaseReason ? ['security', 'database', 'code'] : ['security', 'code']
+        const databaseLine = (probe.reasons || []).find(reason => reason.startsWith('database:')) || ''
+        databaseReason = selected.includes('database') ? databaseLine.replace(/^database:\s*/, '') : ''
+        // CONTAINER records are a flag for the security reviewer; only paths git also listed as changed are kept.
+        const changed = new Set((probe.files || []).map(normalizePath))
+        containerPaths = (probe.containerPaths || []).map(normalizePath).filter(p => changed.has(p))
     }
 
     const runLine = selected.map(key => REVIEWERS[key].agentType).join(', ')
@@ -353,7 +358,7 @@ exitCode is the command's exit status; base is the text after "BASE "; files, co
 
     const baseBlock = base
         ? `Review \`git diff ${base}\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
-        : `Compute the base with \`${BASE_PROBE}\` followed by \`${UNBORN_HEAD_BASE}\`, then review \`git diff "$base"\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
+        : `Run \`${PROBE_COMMAND}\`, take the text after its "BASE " record as the base, then review \`git diff <base>\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
 
     phase('Review')
 
