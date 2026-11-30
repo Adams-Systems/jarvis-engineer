@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 #
-# Scan an API running in this sandbox (or on this machine) with OWASP ZAP. ZAP
-# itself runs once, as a daemon on the user's host; this script drives it over
-# its REST API and writes the reports to a local directory. Nothing runs ZAP here.
+# Scan an API with OWASP ZAP: one running in this sandbox (or on this machine),
+# or one the user's host can reach. ZAP itself runs once, as a daemon on the
+# user's host; this script drives it over its REST API and writes the reports
+# to a local directory. Nothing runs ZAP here.
 #
 # Usage: zap-api-scan.sh -t TARGET -f openapi|graphql [options]
 #
 #   -t, --target URL|FILE  OpenAPI definition URL or local file; the endpoint
-#                          URL for graphql. URLs are this machine's view:
-#                          localhost, 127.0.0.1 or [::1] only
+#                          URL for graphql. Two kinds of target:
+#                          - sandbox: a URL on localhost, 127.0.0.1 or [::1]
+#                            (this machine's view, port required), or a file.
+#                            ZAP goes through the published host port
+#                          - host: a URL on any other host, the host's view,
+#                            e.g. http://host.docker.internal/api/openapi.yaml.
+#                            ZAP is sent there as given (host.docker.internal
+#                            becomes ZAP_TARGET_HOST); port optional, default
+#                            80/443; not checked from this sandbox
 #   -f, --format FMT       openapi | graphql (required). soap is refused: ZAP has
 #                          no host override for a WSDL
 #   -o, --out-dir DIR      report directory (default ./zap-reports), created if
@@ -17,9 +25,10 @@
 #       --no-fail-on-warn  warnings do not set a non-zero exit code
 #   -c, --config FILE      rules file, read locally: id<TAB>LEVEL<TAB>name lines,
 #                          LEVEL one of IGNORE, INFO, WARN, FAIL; # comments
-#       --host-port P      host port the API is published on (sbx port publish
-#                          <sandbox> P:<port>); default the port in -t. Required
-#                          for a file target. 80 and 443 are refused
+#       --host-port P      sandbox targets only: host port the API is published
+#                          on (sbx port publish <sandbox> P:<port>); default the
+#                          port in -t. Required for a file target. 80 and 443
+#                          are refused
 #       --timeout MIN      bound for each scan wait, in minutes (default 10, 1-240)
 #       --header-env VAR   add the header held in $VAR ("Name: value") to every
 #                          scan request; the value is never printed or put in argv
@@ -30,16 +39,18 @@
 #                    (host.docker.internal, localhost, 127.0.0.1 or [::1]; no path).
 #                    Unset or empty: one line on stderr, exit 78, nothing else runs
 #   ZAP_API_KEY      the daemon's api.key; sent only in the X-ZAP-API-Key header
-#   ZAP_TARGET_HOST  the host name ZAP uses to reach published ports:
+#   ZAP_TARGET_HOST  the host name ZAP uses to reach the host's ports (published
+#                    ports, and host.docker.internal in a host target):
 #                    host.docker.internal (default), localhost or 127.0.0.1
 #
-# WARNING: every scan writes. Importing the definition sends one generated
-# request per operation (POST, PUT and DELETE included), so point every scan at
-# a disposable database. --active adds attack payloads on top.
+# WARNING: every scan writes, to whatever the target is. Importing the
+# definition sends one generated request per operation (POST, PUT and DELETE
+# included), so point every scan at a disposable database. --active adds attack
+# payloads on top.
 #
-# The daemon is shared. Results are kept apart by site (ZAP_TARGET_HOST:P), so
-# two scans of the same host port at once are unsupported: the second deletes
-# the first one's results. IGNORE in -c only filters the result; the rule still
+# The daemon is shared. Results are kept apart by site (scheme://host[:port]),
+# so two scans of the same site at once are unsupported: the second deletes the
+# first one's results. IGNORE in -c only filters the result; the rule still
 # runs (changing the shared scan policy would affect every sandbox).
 #
 # Gone with the Docker mode: SOAP, -O, -g and -- ZAP_ARGS.
@@ -48,8 +59,9 @@
 #   0   no FAIL and no WARN (or only WARNs with --no-fail-on-warn)
 #   1   at least one FAIL
 #   2   at least one WARN and no FAIL (every alert is a WARN unless -c says otherwise)
-#   3   no usable result: the API did not answer, the import reached nothing,
-#       a timeout, a ZAP API error mid-scan, or requests went to another site
+#   3   no usable result: the API did not answer (sandbox targets), the
+#       import reached nothing, a timeout, a ZAP API error mid-scan, or
+#       requests went to another site
 #   64  bad arguments or invalid input
 #   66  definition file or rules file missing
 #   69  curl or jq missing, or the ZAP daemon unreachable or rejecting the request
@@ -196,9 +208,10 @@ parse_rules() {
 
 # Resolved scan inputs; resolve_inputs exits 64/66 before any network call or
 # directory creation.
-target_url=''   # URL target as given (this machine's view)
+scan_mode=sandbox # sandbox: the API runs here; host: the host reaches the API at -t
+target_url=''   # URL target as given
 target_path=''  # its path and query, appended to SITE
-target_port=''  # its port, the sandbox side of the published port
+target_port=''  # its port (sandbox mode: the sandbox side of the published port)
 spec_file=''    # file target
 rules_tsv=''
 header_name=''
@@ -214,16 +227,16 @@ resolve_inputs() {
 	*) bad_input "-f must be openapi or graphql, not $format" ;;
 	esac
 
-	local scheme=http
+	local scheme=http host=''
 	if [[ "$target" == http://* || "$target" == https://* ]]; then
 		[[ "$target" =~ $URL_PATTERN ]] || bad_input "not a valid http(s) URL: $target"
-		local host="${BASH_REMATCH[2]}"
 		scheme="${BASH_REMATCH[1]}"
+		host="$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')"
 		target_port="${BASH_REMATCH[3]#:}"
 		target_path="${BASH_REMATCH[4]%%#*}"
 		case "$host" in
-		localhost | 127.0.0.1 | '[::1]') ;;
-		*) bad_input "-t must be this machine's loopback (localhost, 127.0.0.1, [::1]), not $host" ;;
+		localhost | 127.0.0.1 | '[::1]') scan_mode=sandbox ;;
+		*) scan_mode=host ;;
 		esac
 		target_url="$target"
 	else
@@ -233,12 +246,11 @@ resolve_inputs() {
 		spec_file="$target"
 	fi
 
-	local port="${host_port:-$target_port}"
-	[[ -n "$port" ]] || bad_input "-t has no port; pass --host-port with the host port the API is published on"
-	is_port "$port" || bad_input "not a valid port: $port"
-	port=$((10#$port))
-	[[ $port -ne 80 && $port -ne 443 ]] || bad_input "host port $port is refused: ZAP's site match for default ports is unverified"
-	SITE="$scheme://$target_host:$port"
+	if [[ "$scan_mode" == host ]]; then
+		resolve_host_site "$scheme" "$host"
+	else
+		resolve_sandbox_site "$scheme"
+	fi
 
 	[[ "$timeout_min" =~ ^[0-9]+$ && ${#timeout_min} -le 3 ]] && ((10#$timeout_min >= 1 && 10#$timeout_min <= 240)) ||
 		bad_input "--timeout must be a whole number of minutes, 1-240, not $timeout_min"
@@ -262,6 +274,53 @@ resolve_inputs() {
 	[[ ! -e "$out_dir" || -d "$out_dir" ]] || bad_input "out dir exists and is not a directory: $out_dir"
 }
 
+# resolve_sandbox_site <scheme> -- SITE for an API in this sandbox: ZAP reaches
+# it through the host port it is published on.
+resolve_sandbox_site() {
+	local port="${host_port:-$target_port}"
+	[[ -n "$port" ]] || bad_input "-t has no port; pass --host-port with the host port the API is published on"
+	is_port "$port" || bad_input "not a valid port: $port"
+	port=$((10#$port))
+	[[ $port -ne 80 && $port -ne 443 ]] || bad_input "host port $port is refused for an API in this sandbox; publish it on another host port"
+	SITE="$1://$target_host:$port"
+}
+
+# is_local_alias <host> -- a lower-case host that means "this machine" in a
+# form other than localhost, 127.0.0.1 or [::1]: from the host's ZAP it would
+# hit the host itself, not this sandbox. Not a full IPv6 normaliser.
+is_local_alias() {
+	local host="$1"
+	[[ "$host" =~ ^0+(\.0+){0,3}$ ]] && return 0             # 0.0.0.0, 0
+	[[ "$host" =~ ^127(\.[0-9]+){1,3}$ ]] && return 0        # 127.0.0.2, 127.1
+	[[ "$host" =~ ^(.+\.)?localhost\.?$ ]] && return 0       # localhost., api.localhost
+	[[ "$host" =~ ^\[[0:]+\]$ ]] && return 0                 # [::]
+	[[ "$host" =~ ^\[[0:]*:0*1\]$ ]] && return 0             # [0::1], [0:0:0:0:0:0:0:1]
+	# IPv4-mapped (::ffff:) or -compatible forms of 127/8 or 0.0.0.0, dotted or hex.
+	[[ "$host" =~ ^\[[0:]*:(ffff:)?(127\.[0-9.]+|0+(\.0+){3}|7f[0-9a-f]{2}:[0-9a-f]{1,4}|0+:0+)\]$ ]] && return 0
+	return 1
+}
+
+# resolve_host_site <scheme> <host> -- SITE for an API the host reaches: the
+# URL as given, with host.docker.internal read as ZAP_TARGET_HOST. SITE takes
+# ZAP's own site name, which omits the scheme's default port.
+resolve_host_site() {
+	local scheme="$1" host="$2" port default_port=80
+	[[ -z "$host_port" ]] || bad_input "--host-port has no meaning with a URL on $host: ZAP is sent to that URL as given"
+	[[ "$host" =~ ^[a-z0-9._-]+$ || "$host" =~ ^\[[0-9a-f:.]+\]$ ]] || bad_input "not a valid host name or address: $host"
+	! is_local_alias "$host" ||
+		bad_input "$host is a loopback or unspecified address, which ZAP would read as the host's own: use localhost for an API in this sandbox, or host.docker.internal for one on the host"
+	[[ "$host" != host.docker.internal ]] || host="$target_host"
+	[[ "$scheme" == http ]] || default_port=443
+	port="${target_port:-$default_port}"
+	is_port "$port" || bad_input "not a valid port: $port"
+	port=$((10#$port))
+	if [[ $port -eq $default_port ]]; then
+		SITE="$scheme://$host"
+	else
+		SITE="$scheme://$host:$port"
+	fi
+}
+
 # scan_failed <message> -- exit 3: the scan produced no usable result.
 scan_failed() {
 	printf 'zap-api-scan: %s\n' "$1" >&2
@@ -275,7 +334,8 @@ unreachable() {
 }
 
 check_local_api() {
-	[[ -n "$target_url" ]] || return 0
+	# Host mode: the API may not be reachable from this sandbox at all.
+	[[ "$scan_mode" == sandbox && -n "$target_url" ]] || return 0
 	# No -f: a GraphQL endpoint answers a GET with 4xx, which still means it is up.
 	curl -sS -g --max-time 10 -o /dev/null "$target_url" 2>/dev/null ||
 		scan_failed "the API did not answer at $target_url; start it bound to 0.0.0.0 on that port"
@@ -361,9 +421,10 @@ zap_call() {
 	zap_check "$1"
 }
 
-# json <filter> -- read the last response; empty when it is not JSON.
+# json [jq options...] <filter> -- read the last response; empty when it is
+# not JSON.
 json() {
-	jq -r "$1" "$resp" 2>/dev/null || true
+	jq -r "$@" "$resp" 2>/dev/null || true
 }
 
 zap_reached=0
@@ -382,13 +443,33 @@ preflight() {
 	printf 'zap-api-scan: ZAP %s at %s, site %s\n' "$(json '.version // "?"')" "$ZAP_BASE" "$SITE" >&2
 }
 
+# SITE_URLS_JQ -- a jq definition: in_site is true for a URL of SITE ($site)
+# and false for one of a site whose name merely extends it (ZAP's baseurl
+# filter is a raw string prefix: http://h also matches http://h:8080/ and
+# http://hx/). ZAP names a request to the site root SITE itself, no slash.
+# shellcheck disable=SC2016 # $site is a jq variable
+SITE_URLS_JQ='def in_site: . == $site or startswith($site + "/") or startswith($site + "?");'
+
 # delete_site_results -- this site's alerts, then its node. The order matters:
 # deleting the node first leaves orphan alerts that deleteAlerts then refuses.
+# deleteAlerts takes SITE/ so that it cannot reach another site; the alerts on
+# the bare root (SITE or SITE?query) are deleted one by one first.
 # Never exits, because the EXIT trap calls it too; ZAP's own errors are ignored
 # (a site not in the tree yet is an error). Returns 1 when a connection was lost.
 delete_site_results() {
-	local lost=0
-	zap_request JSON alert/action/deleteAlerts "$resp" --data-urlencode "baseurl=$SITE"
+	local lost=0 id
+	zap_request JSON alert/view/alerts "$resp" --data-urlencode "baseurl=$SITE"
+	if [[ $zap_rc -eq 0 ]]; then
+		jq -r --arg site "$SITE" "$SITE_URLS_JQ"' [.alerts[]? | select((.url | in_site) and (.url | startswith($site + "/") | not)) | .id] | .[]' \
+			"$resp" >"$tmp/root-alerts" 2>/dev/null || : >"$tmp/root-alerts"
+		while IFS= read -r id; do
+			zap_request JSON alert/action/deleteAlert "$resp" --data-urlencode "id=$id"
+			[[ $zap_rc -eq 0 ]] || lost=1
+		done <"$tmp/root-alerts"
+	else
+		lost=1
+	fi
+	zap_request JSON alert/action/deleteAlerts "$resp" --data-urlencode "baseurl=$SITE/"
 	[[ $zap_rc -eq 0 ]] || lost=1
 	zap_request JSON core/action/deleteSiteNode "$resp" --data-urlencode "url=$SITE"
 	[[ $zap_rc -eq 0 ]] || lost=1
@@ -400,7 +481,9 @@ delete_site_results() {
 clean_slate() {
 	delete_site_results || scan_failed "lost the ZAP daemon while deleting earlier results of $SITE (curl exit $zap_rc)"
 	zap_call replacer/view/rules
-	jq -r --arg prefix "jarvis-zap:$SITE:" \
+	# Ends at the run id's "jarvis-" (see prepare_run): a port-less SITE is a
+	# prefix of the same host's other sites (http://h of http://h:8080).
+	jq -r --arg prefix "jarvis-zap:$SITE:jarvis-" \
 		'[.. | objects | .description? | strings | select(startswith($prefix))] | .[]' \
 		"$resp" >"$tmp/stale-rules" 2>/dev/null || true
 	local description
@@ -449,7 +532,12 @@ import_definition() {
 	[[ -z "$elsewhere" ]] || scan_failed "requests went elsewhere: new site(s) $elsewhere appeared during the import (expected only $SITE)"
 
 	zap_call core/view/urls --data-urlencode "baseurl=$SITE"
-	if [[ $failures -gt 0 && $(count_strings) -eq 0 ]]; then
+	local reached
+	reached="$(json --arg site "$SITE" "$SITE_URLS_JQ"' [.urls[]? | strings | select(in_site)] | length')"
+	if [[ $failures -gt 0 && ${reached:-0} -eq 0 ]]; then
+		if [[ "$scan_mode" == host ]]; then
+			scan_failed "the import reached nothing at $SITE ($failures failure(s)). The API was not reachable from the host at $SITE; check that it runs and that the host can reach that address"
+		fi
 		scan_failed "the import reached nothing at $SITE ($failures failure(s)). Is host port ${SITE##*:} published to this sandbox? Run on the host: sbx port publish ${SANDBOX_NAME:-${HOSTNAME:-<sandbox>}} ${SITE##*:}:${target_port:-${SITE##*:}}"
 	fi
 	[[ $failures -eq 0 ]] || printf 'zap-api-scan: warning: the import reported %s failure(s); scanning what it reached\n' "$failures" >&2
@@ -478,7 +566,10 @@ passive_wait() {
 
 # add_header_rule -- the --header-env header, as a replacer rule scoped to
 # SITE. The value goes in a private file that curl reads (replacement@FILE),
-# so it never reaches argv, a URL or any output.
+# so it never reaches argv, a URL or any output. ZAP matches the rule's url
+# against the whole request URL (observed on 2.17.0: ^SITE/ matched nothing),
+# so the regex covers the site root, its paths and its queries, and nothing
+# of a site whose name extends SITE.
 add_header_rule() {
 	[[ -n "$header_name" ]] || return 0
 	local value_file="$tmp/header-value" site_regex
@@ -492,7 +583,7 @@ add_header_rule() {
 		--data-urlencode matchRegex=false \
 		--data-urlencode "matchString=$header_name" \
 		--data-urlencode "replacement@$value_file" \
-		--data-urlencode "url=^$site_regex/"
+		--data-urlencode "url=^$site_regex([/?].*)?\$"
 }
 
 active_scan() {
