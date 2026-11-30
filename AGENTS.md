@@ -383,6 +383,30 @@ report is not reviewed; if the probe reports no changes after the coder round, t
 (`jarvis-coder`, `jarvis-security-reviewer`, ...): the workflow resolves them from the Agent tool's
 registry, which keys agents by `name`.
 
+The `jarvis-review` workflow (`/jarvis-review`, hand-owned in `.claude/workflows/`) reviews the
+current change with no coder. Input is a task string or `{task?, base?}` (a base outside
+`^[A-Za-z0-9._/@{}~^-]+$`, or starting with `-`, fails before any agent starts). One `Probe` agent
+runs `probe.sh`; `parallel()` runs the reviewers it selects and waits for all of them; plain JS
+merges the findings (same merge as the loop, owner order, one `line` per finding). It returns
+`{status, base, route, reviewers, reasons, findings, missing, notices, report}`:
+
+- `approved`: every selected reviewer returned `approved` with no findings and none is missing;
+  `report` is exactly `No actionable issues found.`
+- `findings`: at least one finding after the merge, also when a reviewer is missing.
+- `incomplete`: no findings, but a reviewer is missing or did not approve; never approved.
+- `docs-only`, `no-changes`: the probe's `ROUTE`; no reviewer ran.
+- `failed`: invalid `args`, or a probe `ERROR` (not a git work tree, bad base).
+
+`notices` (a missing reviewer, an unusable probe that made all three run, `base-head`, a reviewer
+that approved with findings) are never in `report`, which holds the findings in the code-review
+format (five fields, highest severity first, reviewer on the severity line). Its `REVIEW_SCHEMA`
+adds a required `impact` string that the loop's schema lacks; the loop feeds `fix` to the coder and
+is left alone. Resuming with the same script and args replays saved agent results, so a resume after
+the diff changed can reuse a stale probe and stale reviews: review a changed diff as a new run. No
+workflow calls another by name (a project workflow of the same name would shadow it); nest only with
+`workflow({scriptPath})`. `scripts/test-workflows.js` (`make verify-workflows`) tests both scripts
+against a stub runtime, including that the two merges agree.
+
 Two things about the agent files are worth knowing before editing them:
 
 - `ROLE.md` has no frontmatter: `--append-system-prompt-file` appends it as raw text. The

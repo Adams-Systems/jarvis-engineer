@@ -384,6 +384,10 @@ check 'review-routing probe is readable by the agent and runs' \
 	'ROUTE no-changes' \
 	'probe=/home/agent/.claude/skills/review-routing/probe.sh; test -r "$probe" && cd "$(mktemp -d)" && git init -q && bash "$probe"'
 
+check 'saved workflows are readable by the agent' \
+	'WORKFLOWS_OK' \
+	'cd /home/agent/.claude/workflows && test -r implement-review-loop.js && test -r jarvis-review.js && echo WORKFLOWS_OK'
+
 check 'install-agent-skills resolves on the agent PATH' \
 	'/usr/local/bin/install-agent-skills' \
 	'command -v install-agent-skills'

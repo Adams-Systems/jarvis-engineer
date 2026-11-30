@@ -400,7 +400,8 @@ docs_only_gets_no_reviewer() {
 holds_no_routing_rules() {
 	local f
 	for f in shared/role/delegation.claude.md shared/agents/reviewer.md \
-		agent/claude/files/home/.claude/workflows/implement-review-loop.js; do
+		agent/claude/files/home/.claude/workflows/implement-review-loop.js \
+		agent/claude/files/home/.claude/workflows/jarvis-review.js; do
 		if [[ ! -f "$ROOT/$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1

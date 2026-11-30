@@ -37,6 +37,7 @@ jobs:
           persist-credentials: false
       - run: make verify-sync
       - run: make verify-make
+      - run: make verify-workflows
       - name: Generator and review-routing tests under bash 3.2
         if: runner.os == 'macOS'
         run: |
