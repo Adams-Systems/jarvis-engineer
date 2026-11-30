@@ -353,10 +353,23 @@ refusals=(
 	"removed -g|-t $url -f openapi -g rules.conf"
 	"-- with ZAP_ARGS|-t $url -f openapi -- -z x"
 	"a value-taking option at the end|-t $url -f"
-	"non-loopback target|-t https://example.com/openapi.json -f openapi"
-	"loopback lookalike host|-t http://localhost.example.com/openapi.json -f openapi"
 	"userinfo smuggling a remote host|-t http://localhost@example.com/openapi.json -f openapi"
-	"host.docker.internal target|-t http://host.docker.internal:8080/openapi.json -f openapi"
+	"--host-port with a host-mode URL|-t http://spike-api/openapi.json -f openapi --host-port 8080"
+	"a host-mode host with invalid characters|-t http://spike%2Fapi/openapi.json -f openapi"
+	"a host-mode IPv6 host with a zone id|-t http://[fe80::1%25eth0]/openapi.json -f openapi"
+	"the unspecified address 0.0.0.0|-t http://0.0.0.0:8000/openapi.json -f openapi"
+	"a loopback address other than 127.0.0.1|-t http://127.0.0.2:8000/openapi.json -f openapi"
+	"a short loopback address|-t http://127.1:8000/openapi.json -f openapi"
+	"localhost with a trailing dot|-t http://localhost.:8000/openapi.json -f openapi"
+	"a .localhost name|-t http://api.localhost:8000/openapi.json -f openapi"
+	"the unspecified IPv6 address|-t http://[::]:8000/openapi.json -f openapi"
+	"a zero-compressed IPv6 loopback|-t http://[0::1]:8000/openapi.json -f openapi"
+	"a full IPv6 loopback|-t http://[0:0:0:0:0:0:0:1]:8000/openapi.json -f openapi"
+	"an IPv4-mapped loopback|-t http://[::ffff:127.0.0.1]:8000/openapi.json -f openapi"
+	"an IPv4-mapped loopback in hex|-t http://[::ffff:7f00:1]:8000/openapi.json -f openapi"
+	"an IPv4-mapped unspecified address|-t http://[::ffff:0.0.0.0]:8000/openapi.json -f openapi"
+	"a host-mode port 0|-t http://spike-api:0/openapi.json -f openapi"
+	"a host-mode port 70000|-t http://spike-api:70000/openapi.json -f openapi"
 	"--host-port 80|-t $url -f openapi --host-port 80"
 	"--host-port 443|-t $url -f openapi --host-port 443"
 	"--host-port 0|-t $url -f openapi --host-port 0"
@@ -400,6 +413,13 @@ expect "a bad -c line names its line number" "line 2" "$out"
 
 zap -t "$url" -f openapi --header-env ZAP_TEST_HDR_CRLF
 expect_not "a rejected --header-env value is never echoed" "X-Injected" "$out"
+
+zap -t http://spike-api/openapi.json -f openapi --host-port 8080
+expect "--host-port with a host-mode URL says it has no meaning there" "--host-port has no meaning" "$out"
+
+zap -t http://0.0.0.0:8000/openapi.json -f openapi
+expect "a loopback alias says to use localhost for an API in this sandbox" "use localhost" "$out"
+expect "a loopback alias says to use host.docker.internal for the host" "host.docker.internal" "$out"
 
 # --- missing files exit 66 ------------------------------------------------
 zap -t "$work/nope.json" -f openapi --host-port 8080
@@ -445,8 +465,30 @@ expect "the second call is the version preflight" "core.view.version" "$(ops | s
 # --- the slate: this site only, never global state ------------------------
 zap -t "$url" -f openapi
 expect "the slate deletes this site's alerts before its node" "alert.action.deleteAlerts core.action.deleteSiteNode" "$(ops | tr '\n' ' ')"
-expect "deleteAlerts is scoped to SITE" "[baseurl=http://host.docker.internal:8080]" "$(call_of alert.action.deleteAlerts | sed -n 1p)"
+expect "deleteAlerts is scoped to SITE/, so it cannot match a site whose name extends SITE (ZAP prefix-matches baseurl)" "[baseurl=http://host.docker.internal:8080/]" "$(call_of alert.action.deleteAlerts | sed -n 1p)"
 expect "deleteSiteNode is scoped to SITE" "[url=http://host.docker.internal:8080]" "$(call_of core.action.deleteSiteNode | sed -n 1p)"
+
+# ZAP records a request to the site root as SITE itself (no slash), and alerts
+# can be raised there; deleteAlerts SITE/ misses them, so they go by id.
+cat >"$work/fx/alert.view.alerts.json" <<'JSON'
+{"alerts":[
+ {"id":"1","url":"http://spike-api"},
+ {"id":"2","url":"http://spike-api?x=1"},
+ {"id":"3","url":"http://spike-api:8080/pets"},
+ {"id":"4","url":"http://spike-apix/pets"},
+ {"id":"5","url":"http://spike-api/pets"},
+ {"id":"6","url":"http://spike-api:8080"}
+]}
+JSON
+zap -t http://spike-api/openapi.json -f openapi
+expect "the root alerts are listed for SITE" "[baseurl=http://spike-api]" "$(call_of alert.view.alerts | sed -n 1p)"
+expect "an alert on the bare site root is deleted by id" "[id=1]" "$(call_of alert.action.deleteAlert)"
+expect "an alert on the site root with a query is deleted by id" "[id=2]" "$(call_of alert.action.deleteAlert)"
+for id in 3 4 6; do
+	expect_not "an alert of another site (id $id) is never deleted" "[id=$id]" "$(call_of alert.action.deleteAlert)"
+done
+expect_not "an alert under SITE/ is left to deleteAlerts" "[id=5]" "$(call_of alert.action.deleteAlert)"
+expect "the root alerts go before the site node" "alert.action.deleteAlert alert.action.deleteAlert alert.action.deleteAlerts core.action.deleteSiteNode" "$(ops | tr '\n' ' ')"
 for op in core.action.newSession core.action.loadSession core.action.setMode setOption setScanner; do
 	expect_not "never calls $op" "$op" "$(ops)"
 done
@@ -455,6 +497,13 @@ printf '{"rules":[{"description":"jarvis-zap:http://host.docker.internal:8080:ja
 zap -t "$url" -f openapi
 expect "a stale rule of this site is removed" "[description=jarvis-zap:http://host.docker.internal:8080:jarvis-old-1-2]" "$(call_of replacer.action.removeRule)"
 expect "only the stale rule of this site is removed" "removed=1" "removed=$(call_of replacer.action.removeRule | grep -c .)"
+
+# A port-less SITE is a prefix of the same host's other sites, so the stale
+# rule match must end at this site's own run ids.
+printf '{"rules":[{"description":"jarvis-zap:http://spike-api:8080:jarvis-other-1-2","enabled":"true"},{"description":"jarvis-zap:http://spike-api:jarvis-old-1-2","enabled":"true"}]}\n' >"$work/fx/replacer.view.rules.json"
+zap -t http://spike-api/openapi.json -f openapi
+expect "a stale rule of a port-less site is removed" "[description=jarvis-zap:http://spike-api:jarvis-old-1-2]" "$(call_of replacer.action.removeRule)"
+expect_not "a rule of another port of the same host survives a port-less site's slate" "http://spike-api:8080:" "$(call_of replacer.action.removeRule)"
 
 echo 400 >"$work/fx/core.action.deleteSiteNode.http"
 printf '{"code":"url_not_found","message":"URL Not Found in the Scan Tree"}\n' >"$work/fx/core.action.deleteSiteNode.json"
@@ -487,7 +536,7 @@ expect "an API that does not answer stops before ZAP" "calls=1" "calls=$(count_c
 # --- openapi file import ----------------------------------------------------
 zap -t "$files/openapi.json" -f openapi --host-port 8080
 expect "a file target exits like a URL target" "status=2" "status=$status"
-expect "a file target skips the local check" "local=" "local=$(call_of local)"
+expect_not "a file target skips the local check" "op=local" "$(call_of local)"
 expect "a file target is uploaded through the OTHER endpoint" "url=http://host.docker.internal:8090/OTHER/core/other/fileUpload/" "$(call_of core.other.fileUpload)"
 expect "a file target uploads the file's contents" '[fileContents={"openapi":"3.0.0"}]' "$(call_of core.other.fileUpload)"
 expect "a file target uploads under a per-run name" "[fileName=jarvis-" "$(call_of core.other.fileUpload)"
@@ -688,7 +737,7 @@ expect "the rule matches the header by name, not by regex" "[matchRegex=false]" 
 expect "the rule names the header" "[matchString=Authorization]" "$rule"
 expect "the rule is enabled" "[enabled=true]" "$rule"
 expect "the rule carries the value" "[replacement=Bearer s3cr3t-t0ken]" "$rule"
-expect "the rule is scoped to SITE as a regex" '[url=^http://host\.docker\.internal:8080/]' "$rule"
+expect "the rule is scoped to SITE as a full-match regex" '[url=^http://host\.docker\.internal:8080([/?].*)?$]' "$rule"
 expect "the rule is described as this site's" "[description=jarvis-zap:http://host.docker.internal:8080:jarvis-" "$rule"
 expect "the rule is added before the import" "replacer.action.addRule openapi.action.importUrl" "$(ops | grep -E 'addRule|importUrl' | tr '\n' ' ')"
 expect "the rule is removed at exit" "[description=jarvis-zap:http://host.docker.internal:8080:jarvis-" "$(call_of replacer.action.removeRule)"
@@ -702,6 +751,89 @@ printf '{"urls":[]}\n' >"$work/fx/core.view.urls.json"
 zap -t "$url" -f openapi --header-env ZAP_TEST_AUTH
 expect "the rule is removed after a failed scan too" "op=replacer.action.removeRule" "$(call_of replacer.action.removeRule)"
 expect "a failed scan with --header-env exits 3" "status=3" "status=$status"
+
+zap -t http://spike-api/openapi.json -f openapi --header-env ZAP_TEST_AUTH
+expect "a port-less SITE gives a rule that cannot match another port or a longer host" '[url=^http://spike-api([/?].*)?$]' "$(call_of replacer.action.addRule)"
+
+# --- the URL count is exact to SITE ---------------------------------------------
+# ZAP prefix-matches baseurl, so core/view/urls for SITE also lists the URLs
+# of any site whose name extends it.
+printf '{"importUrl":["Failed to access URL: x Connection refused"]}\n' >"$work/fx/openapi.action.importUrl.json"
+printf '{"urls":["http://host.docker.internal:80800/pets"]}\n' >"$work/fx/core.view.urls.json"
+zap -t "$url" -f openapi
+expect "URLs of a site whose name extends SITE do not count as reached" "status=3" "status=$status"
+
+printf '{"importUrl":["Failed to access URL: x Connection refused"]}\n' >"$work/fx/openapi.action.importUrl.json"
+printf '{"urls":["http://spike-api:8080/pets","http://spike-apix/pets"]}\n' >"$work/fx/core.view.urls.json"
+zap -t http://spike-api/openapi.json -f openapi
+expect "URLs of another port or a longer host do not count for a port-less SITE" "status=3" "status=$status"
+
+printf '{"importUrl":["Failed to access URL: x 500"]}\n' >"$work/fx/openapi.action.importUrl.json"
+printf '{"urls":["http://spike-api"]}\n' >"$work/fx/core.view.urls.json"
+zap -t http://spike-api/openapi.json -f openapi
+expect "a URL at the bare site root counts as reached" "status=2" "status=$status"
+
+# --- host mode: a URL target on any other host is the host's view ---------------
+host_sites=(
+	"host.docker.internal becomes ZAP_TARGET_HOST|http://host.docker.internal/api/invoicing/swagger.yaml||http://host.docker.internal|/api/invoicing/swagger.yaml"
+	"host.docker.internal with ZAP_TARGET_HOST=localhost|http://host.docker.internal/api/invoicing/swagger.yaml|localhost|http://localhost|/api/invoicing/swagger.yaml"
+	"another host name is used as given|http://spike-api/openapi.json|localhost|http://spike-api|/openapi.json"
+	"a loopback lookalike is a host name, not the sandbox|http://localhost.example.com/openapi.json||http://localhost.example.com|/openapi.json"
+	"a name that starts like a loopback address is a host name|http://127.0.0.1.nip.io/openapi.json||http://127.0.0.1.nip.io|/openapi.json"
+	"an IPv4 host keeps a non-default port|http://10.0.0.5:8081/openapi.json||http://10.0.0.5:8081|/openapi.json"
+	"a bracketed IPv6 host is used as given|http://[fd00::1]:8081/openapi.json||http://[fd00::1]:8081|/openapi.json"
+	"an explicit :80 on http is dropped|http://spike-api:80/openapi.json||http://spike-api|/openapi.json"
+	"an explicit :443 on https is dropped|https://spike-api:443/openapi.json||https://spike-api|/openapi.json"
+	"https without a port defaults to 443|https://spike-api/openapi.json||https://spike-api|/openapi.json"
+	"port 80 on https is kept|https://spike-api:80/openapi.json||https://spike-api:80|/openapi.json"
+	"port 443 on http is kept|http://spike-api:443/openapi.json||http://spike-api:443|/openapi.json"
+	"a leading-zero default port is dropped|http://spike-api:080/openapi.json||http://spike-api|/openapi.json"
+	"the host name is lower-cased|http://Spike-API/openapi.json||http://spike-api|/openapi.json"
+	"no path imports the site root|http://spike-api||http://spike-api|"
+)
+for entry in "${host_sites[@]}"; do
+	IFS='|' read -r name target zth site path <<<"$entry"
+	if [[ -n "$zth" ]]; then
+		ZAP_TARGET_HOST="$zth" zap -t "$target" -f openapi
+	else
+		zap -t "$target" -f openapi
+	fi
+	expect "host mode, $name: SITE" "[url=$site$path][hostOverride=$site]" "$(call_of openapi.action.importUrl)"
+	expect "host mode, $name: exits by the alerts" "status=2" "status=$status"
+done
+
+zap -t http://spike-api/openapi.json -f openapi
+expect_not "host mode makes no sandbox-side reachability check" "op=local" "$(call_of local)"
+expect "host mode names SITE on stderr" "site http://spike-api" "$out"
+expect "host mode deletes alerts under SITE/" "[baseurl=http://spike-api/]" "$(call_of alert.action.deleteAlerts | sed -n 1p)"
+expect "host mode deletes the exact site node" "[url=http://spike-api]" "$(call_of core.action.deleteSiteNode | sed -n 1p)"
+expect "host mode scopes the reports to the exact SITE" "[sites=http://spike-api]" "$(call_of reports.action.generate | grep traditional-json)"
+
+zap -t http://LOCALHOST:8080/openapi.json -f openapi
+expect "an upper-case loopback name stays sandbox mode" "url=http://LOCALHOST:8080/openapi.json " "$(call_of local)"
+expect "an upper-case loopback name goes through the published port" "[hostOverride=http://host.docker.internal:8080]" "$(call_of openapi.action.importUrl)"
+
+zap -t http://spike-api/openapi.json -f openapi --active
+expect "host mode --active scans the exact SITE" "[url=http://spike-api]" "$(call_of ascan.action.scan)"
+
+zap -t http://spike-api:4000/graphql -f graphql
+expect "host mode graphql sends endurl to the host's view" "[endurl=http://spike-api:4000/graphql]" "$(call_of graphql.action.importUrl)"
+
+printf '{"importUrl":["Failed to access URL: http://spike-api/openapi.json Connection refused"]}\n' >"$work/fx/openapi.action.importUrl.json"
+printf '{"urls":[]}\n' >"$work/fx/core.view.urls.json"
+SANDBOX_NAME=my-sbx zap -t http://spike-api/openapi.json -f openapi
+expect "host mode: an import that reached nothing exits 3" "status=3" "status=$status"
+expect "host mode: the exit 3 says the API was not reachable from the host" "not reachable from the host at http://spike-api" "$out"
+expect_not "host mode: the exit 3 gives no publish hint" "sbx port publish" "$out"
+
+printf '{"sites":[]}\n{"sites":["http://spike-api","http://host.docker.internal:9090"]}\n' >"$work/fx/core.view.sites.seq"
+zap -t http://spike-api/openapi.json -f openapi
+expect "host mode: another sandbox's site on ZAP_TARGET_HOST is not drift" "status=2" "status=$status"
+
+printf '{"sites":[]}\n{"sites":["http://spike-api","http://spike-api:8080"]}\n' >"$work/fx/core.view.sites.seq"
+zap -t http://spike-api/openapi.json -f openapi
+expect "host mode: another port of the target host is drift" "status=3" "status=$status"
+expect "host mode: the drift names the site" "http://spike-api:8080" "$out"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

@@ -94,10 +94,15 @@ Running the verify scripts directly:
   `zap-api-scan` skill tells an agent how to start the current project's API, run it, and verify the
   alerts. Nothing in the review fan-out runs it: the reviewers stay read-only, so a scan runs only
   when asked. Notes:
-  - `-t` is the sandbox's own view, loopback only (`localhost`, `127.0.0.1`, `[::1]`); ZAP is given
-    `http://$ZAP_TARGET_HOST:<host port>` with the definition's hosts overridden, so every request
-    lands on the published API. `--host-port` (default: the port in `-t`; required for a file target;
-    80 and 443 refused until S3) names the host port. The API must listen on `0.0.0.0`.
+  - Sandbox target: a `-t` URL on `localhost`, `127.0.0.1` or `[::1]` (the sandbox's own view) or a
+    file. ZAP is given `http://$ZAP_TARGET_HOST:<host port>` with the definition's hosts overridden,
+    so every request lands on the published API. `--host-port` (default: the port in `-t`; required
+    for a file target; 80 and 443 refused) names the host port. The API must listen on `0.0.0.0`.
+  - Host target: a `-t` URL on any other host, the host's view (user decision 2026-11-27). ZAP is
+    sent there as given, with the definition's hosts overridden to it; `host.docker.internal`
+    becomes `$ZAP_TARGET_HOST`. Port optional (80/443 by default, and dropped from the site name as
+    ZAP does), `--host-port` refused, no check from the sandbox; exit 3 says the API was not
+    reachable from the host.
   - Options: `--active`, `--no-fail-on-warn`, `-c` (upstream's rules format, read locally),
     `--host-port`, `--timeout MIN`, `--header-env VAR` (a `Name: value` header added through a
     site-scoped replacer rule; the value never reaches argv or output). SOAP is refused (exit 64,
@@ -153,20 +158,22 @@ section "Host setup", because agents in other projects cannot read this file.
 - Not configured: `ZAP_URL` unset or empty prints one stderr line and exits 78, with no network
   call and no out dir. An invalid `ZAP_URL`, a missing key or a bad `ZAP_TARGET_HOST` also exit 78,
   each with its own message. 78 is a skip, never a pass.
-- Shared daemon: results are kept apart by site (`ZAP_TARGET_HOST:<host port>`): the script
+- Shared daemon: results are kept apart by site (`scheme://host[:port]`): the script
   deletes, scans and reports only that site, removes its own replacer rule and site results at exit,
   and never calls `newSession`, `loadSession`, `setMode`, an option setter or a policy change.
   Two scans of the same site at once are unsupported (the second deletes the first one's results).
   The passive queue and the default active policy are shared, and the daemon's transfer dir keeps
-  every uploaded spec and report.
+  every uploaded spec and report. ZAP's `baseurl` filters are raw string prefixes (`http://h` also
+  matches `http://h:8080`), so the script deletes alerts with `baseurl=SITE/`, deletes the alerts on
+  the bare root URL (`SITE`, `SITE?query`) by id, and filters `core/view/urls` to SITE itself.
 - **F1, accepted risk.** Anyone holding `ZAP_API_KEY` in any sandbox can make the host's ZAP send
   HTTP requests from the host, past the sandbox's network allowlist: to the host's own localhost
-  services, the LAN and cloud metadata endpoints. The script's loopback check restricts the script,
-  not the key. The user accepted this; the daemon may run long-term, and there is no further
+  services, the LAN and cloud metadata endpoints. The script's target checks restrict the script,
+  not the key, and host targets now let the script itself scan any host the host reaches. The user accepted this; the daemon may run long-term, and there is no further
   mitigation. `.env` is the only place the key lives.
 - SOAP is refused (exit 64): ZAP has no host override for a WSDL, so requests would go to the
   `soap:address` host from the host's network (ADR F3).
-- Ports: ZAP reaches the API only through a host-published port. Create the sandbox with
+- Ports: ZAP reaches a sandbox target only through a host-published port. Create the sandbox with
   `scripts/jarvis-sandbox.sh ... --publish PORT`, or have the user run the exact
   `sbx port publish <sandbox> P:<port>` line the script prints on exit 3. `sbx run --publish` is
   ignored when re-attaching.
@@ -182,8 +189,10 @@ section "Host setup", because agents in other projects cannot read this file.
     `zap-api-scan -t http://localhost:8080/openapi.json -f openapi`. Pass: the API's own log shows
     ZAP's requests and `report.json` has `site[]` for `host.docker.internal:8080`. Capture the real
     report and replace the hand-built test fixture.
-  - **S3**, API on host port 80 or 443 (`--host-port`): checks the explicit-default-port site match
-    and `sites=SITE`. Until it passes, 80 and 443 stay refused.
+  - **S3**, default ports: observed on 2.17.0 (2026-11-27), a site on port 80 is named without
+    the port (`http://h`) in `core/view/sites` and reports; `baseurl=http://h:80` matches nothing and
+    `sites=http://h:80` gives an empty report. Host targets use that form. Sandbox targets still
+    refuse `--host-port` 80 and 443.
 
 ## Architecture
 
