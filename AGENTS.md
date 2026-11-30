@@ -488,8 +488,8 @@ would otherwise keep the generated Codex skills out of the commit and fail `--ch
   within 16 KiB (Codex reads it together with the workspace's own `AGENTS.md`).
 - `shared/agents/<role>.md` → `.claude/agents/<role>.md` and `.codex/agents/<name>.toml`.
   Frontmatter is a flat subset only (`key: value`, no nesting, no block scalars) with an allowlist:
-  `name`, `description` (required), `rules` (bare rule names; dropped for Claude, which loads every
-  rule; inlined for Codex), `claude.model`, `claude.skills`, `claude.disallowedTools` (Claude
+  `name`, `description` (required), `rules` (bare rule names; inlined after the body for both Claude and Codex, because
+  Claude loads a `paths:`-scoped rule only when the agent touches a matching file), `claude.model`, `claude.skills`, `claude.disallowedTools` (Claude
   `model:` / `skills:` / `disallowedTools:`), `codex.model_reasoning_effort` (Codex only), and
   `targets: claude` (generator metadata, never emitted: the agent gets its Claude file and no Codex
   TOML; `claude` is the only accepted value). Names are unique across all agents whatever their

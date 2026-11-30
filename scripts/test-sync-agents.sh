@@ -207,6 +207,12 @@ emits_codex_agent() {
 	generates_codex "$1" ".codex/agents/$4" "$5"
 }
 
+# emits_claude_agent <fixture> <shared-relative agent> <printf-%b source> <agent file> <printf-%b expected>
+emits_claude_agent() {
+	put "$1/shared/$2" "$3"
+	generates "$1" ".claude/agents/$4" "$5"
+}
+
 copies_skill_tree_to_codex() {
 	gen "$1"
 	expect_rc 0 || return 1
@@ -460,9 +466,15 @@ run_case "emit: places the marker right after the closing fence" \
 	generated_line .claude/agents/alpha.md 6 "$(marker_text agents/alpha.md)"
 run_case "emit: places the marker on line 1 of a file with no frontmatter" \
 	generated_line .claude/rules/plain.md 1 "$(marker_text rules/plain.md)"
-run_case "emit: keeps a body without a trailing newline without one" \
+run_case "emit: keeps a body without a trailing newline without one when it declares no rules" \
+	emits_claude_agent agents/delta.md '---\nname: jarvis-delta\ndescription: Delta agent.\n---\n\n# Delta\n\nNo newline at the end.' delta.md \
+	"---\nname: jarvis-delta\ndescription: Delta agent.\n---\n$(marker_text agents/delta.md)\n\n# Delta\n\nNo newline at the end."
+run_case "emit: inlines declared rules after the body, since Claude loads path-scoped rules lazily" \
 	generates .claude/agents/beta.md \
-	"---\nname: jarvis-beta\ndescription: Beta agent.\nskills: [\"a:b\"]\n---\n$(marker_text agents/beta.md)\n\n# Beta\n\nBody without a trailing newline."
+	"---\nname: jarvis-beta\ndescription: Beta agent.\nskills: [\"a:b\"]\n---\n$(marker_text agents/beta.md)\n\n# Beta\n\nBody without a trailing newline.\n\n# Plain\n\nRule text.\n"
+run_case "emit: inlines rules in declared order, without their frontmatter" \
+	emits_claude_agent agents/beta.md '---\nname: jarvis-beta\ndescription: Beta agent.\nrules: [scoped, plain]\n---\n\nBody.\n' beta.md \
+	"---\nname: jarvis-beta\ndescription: Beta agent.\n---\n$(marker_text agents/beta.md)\n\nBody.\n\n# Scoped\n\nGo rule.\n\n# Plain\n\nRule text.\n"
 run_case "emit: keeps a rule's nested frontmatter first and puts the marker after it" \
 	generates .claude/rules/scoped.md \
 	"---\npaths:\n  - \"**/*.go\"\n---\n$(marker_text rules/scoped.md)\n\n# Scoped\n\nGo rule."

@@ -296,9 +296,9 @@ emit_agent() {
 
 	{
 		printf -- '---\n'
-		# `rules` has no Claude consumer (Claude loads ~/.claude/rules
-		# globally); `targets` is ours; claude.<k> is emitted as <k>;
-		# codex.<k> is not Claude's.
+		# `rules` is not a Claude field (the declared rules are inlined
+		# into the body below); `targets` is ours; claude.<k> is emitted
+		# as <k>; codex.<k> is not Claude's.
 		awk '{
 			key = substr($0, 1, index($0, ":") - 1)
 			if (key == "rules" || key == "targets" || key ~ /^codex\./) next
@@ -307,11 +307,33 @@ emit_agent() {
 		}' "$keys"
 		printf -- '---\n'
 		marker "$rel"
-		tail -n +"$((close + 1))" "$src"
+		claude_agent_body "$src" "$close" "$keys"
 	} >"$2"
 
 	[[ "$targets" == claude ]] && return 0
 	emit_codex_agent "$rel" "$close" "$keys" "$3/$name.toml"
+}
+
+# claude_agent_body <agent source> <closing fence line> <key lines file>
+#
+# The body byte for byte, then each declared rule (frontmatter stripped) in
+# declared order, one blank line between parts. ~/.claude/rules does not
+# reliably reach a sub-agent: a rule with `paths:` loads only when the agent
+# touches a matching file, so the rules an agent depends on travel in its
+# prompt, as they do for Codex. An agent declaring none keeps its body
+# byte-exact, trailing newline or not.
+claude_agent_body() {
+	local rule needs_newline=0
+	[[ -z "$(tail -c 1 "$1")" ]] || needs_newline=1
+	tail -n +"$(($2 + 1))" "$1"
+	for rule in $(rules_of "$3"); do
+		# Only the body can end without a newline: the awk below ends
+		# every rule with one.
+		[[ $needs_newline -eq 0 ]] || printf '\n'
+		needs_newline=0
+		printf '\n'
+		rule_body "rules/$rule.md" | drop_leading_blank_lines
+	done
 }
 
 # emit_codex_agent <shared-relative path> <closing fence line> <key lines file> <output file>
