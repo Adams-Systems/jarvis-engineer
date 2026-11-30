@@ -34,6 +34,7 @@ arg_of() {
 
 AI_MEMORY_VERSION="$(arg_of Dockerfile AI_MEMORY_VERSION)"
 GOLANGCI_LINT_VERSION="$(arg_of Dockerfile GOLANGCI_LINT_VERSION)"
+GO_VERSION="$(arg_of Dockerfile GO_VERSION)"
 
 # report <name> <expected-substring> <actual>
 report() {
@@ -281,6 +282,17 @@ check 'zap-api-scan without ZAP_URL says ZAP is not configured' \
 	'env -u ZAP_URL zap-api-scan -t http://localhost:1/x -f openapi 2>&1; echo "exit=$?"'
 
 # --- tools --------------------------------------------------------------
+# The base ships an older Go behind /usr/bin/go; both it and the PATH lookup
+# must resolve to the pinned toolchain, or GOTOOLCHAIN=local refuses go.mod.
+check 'go is the pinned version on PATH and at /usr/bin/go' \
+	"go version go$GO_VERSION " \
+	'v=$(go version); [ "$v" = "$(/usr/bin/go version)" ] && echo "$v"'
+
+# govulncheck can only analyze modules no newer than the Go it was built with.
+check 'go tools are built with the pinned go' \
+	"govulncheck: go$GO_VERSION" \
+	'go version "$(command -v govulncheck)"'
+
 check 'golangci-lint is the pinned version' \
 	"version $GOLANGCI_LINT_VERSION" \
 	'golangci-lint version'
