@@ -60,17 +60,27 @@ ARG AI_MEMORY_VERSION=3.1.0
 # golangci-lint v2 understands the repository's version: "2" configuration
 # format. Its installer selects the appropriate pre-built binary for the image
 # architecture, which keeps both amd64 and arm64 templates supported.
-ARG GOLANGCI_LINT_VERSION=2.13.2
+ARG GOLANGCI_LINT_VERSION=2.15.0
+
+# The Go toolchain. The bases ship an older Debian golang package and set
+# GOTOOLCHAIN=local, so a go.mod newer than it fails to build instead of
+# downloading a toolchain. Keep this at or above the `go` line of go.mod.
+# Checksums are the official ones from https://go.dev/dl/?mode=json; bump all
+# three together.
+ARG GO_VERSION=1.27.4
+ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
 
 # Go tooling installed with `go install`, each pinned to a release so rebuilds
-# are reproducible. govulncheck and goimports (x/tools) need Go 1.26, which the
-# base images ship; check the `go` line of a tool's go.mod before bumping it.
-ARG GOVULNCHECK_VERSION=v1.9.0
+# are reproducible. They are built with GO_VERSION above, which govulncheck
+# needs to analyze modules that require it; check the `go` line of a tool's
+# go.mod before bumping it.
+ARG GOVULNCHECK_VERSION=v1.10.0
 ARG GOTESTSUM_VERSION=v1.13.0
 ARG DELVE_VERSION=v1.27.2
 ARG MOCKGEN_VERSION=v0.6.0
 ARG SWAG_VERSION=v1.16.6
-ARG GOIMPORTS_VERSION=v0.52.0
+ARG GOIMPORTS_VERSION=v0.53.0
 
 # mise is a build-time tool only: it resolves the correct release asset for the
 # target architecture (these base images are amd64 + arm64) and verifies the
@@ -111,6 +121,26 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 ENV CGO_ENABLED=1
 
+# Install the pinned Go into /usr/local/go, which the base PATH already lists
+# ahead of /usr/bin, and repoint the base's /usr/bin/go and gofmt links so a
+# PATH that skips /usr/local/go/bin (su, cron, scripts) gets the same Go.
+# dpkg reports amd64/arm64 under both BuildKit and the classic builder, where
+# TARGETARCH is unset.
+RUN arch="$(dpkg --print-architecture)" \
+  && case "$arch" in \
+       amd64) sha="${GO_SHA256_AMD64}" ;; \
+       arm64) sha="${GO_SHA256_ARM64}" ;; \
+       *) echo "unsupported architecture for Go: $arch" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" \
+  && echo "${sha}  /tmp/go.tgz" | sha256sum -c - \
+  && rm -rf /usr/local/go \
+  && tar -C /usr/local -xzf /tmp/go.tgz \
+  && rm /tmp/go.tgz \
+  && ln -sf /usr/local/go/bin/go /usr/bin/go \
+  && ln -sf /usr/local/go/bin/gofmt /usr/bin/gofmt \
+  && go version | grep -q "go version go${GO_VERSION} "
+
 # Go tools the rules and reviewers call: govulncheck (security review), gotestsum,
 # dlv, mockgen, swag (Swagger annotations) and goimports. GOBIN puts them on the
 # image PATH; the temporary GOPATH/GOMODCACHE keeps the module cache out of the
@@ -128,6 +158,7 @@ RUN GOBIN=/usr/local/bin GOPATH=/tmp/gotools GOMODCACHE=/tmp/gotools/mod GOFLAGS
 # Fail the build rather than ship an image whose tools the agent cannot reach.
 RUN su agent -s /bin/sh -c 'ai-memory --version' | grep -q "ai-memory ${AI_MEMORY_VERSION}" \
   && golangci-lint version | grep -q "version ${GOLANGCI_LINT_VERSION}" \
+  && su agent -s /bin/sh -c 'go version' | grep -q "go version go${GO_VERSION} " \
   && su agent -s /bin/sh -c 'command -v gcc && go env CGO_ENABLED' | grep -qx 1 \
   && su agent -s /bin/sh -c 'for t in govulncheck gotestsum dlv mockgen swag goimports; do command -v "$t" >/dev/null || exit 1; done' \
   && command -v dockerd >/dev/null \

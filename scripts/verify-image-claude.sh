@@ -109,6 +109,17 @@ check 'ai-memory executes as uid 1000 at the pinned version' \
 	"ai-memory $(arg_of Dockerfile AI_MEMORY_VERSION)" \
 	'ai-memory --version'
 
+# The base ships an older Go behind /usr/bin/go; both it and the PATH lookup
+# must resolve to the pinned toolchain, or GOTOOLCHAIN=local refuses go.mod.
+check 'go is the pinned version on PATH and at /usr/bin/go' \
+	"go version go$(arg_of Dockerfile GO_VERSION) " \
+	'v=$(go version); [ "$v" = "$(/usr/bin/go version)" ] && echo "$v"'
+
+# govulncheck can only analyze modules no newer than the Go it was built with.
+check 'go tools are built with the pinned go' \
+	"govulncheck: go$(arg_of Dockerfile GO_VERSION)" \
+	'go version "$(command -v govulncheck)"'
+
 check 'golangci-lint is the pinned version' \
 	"version $(arg_of Dockerfile GOLANGCI_LINT_VERSION)" \
 	'golangci-lint version'
