@@ -240,6 +240,22 @@ copies_skill_tree() {
 	fi
 }
 
+# A skill's script keeps its exec bit in both kits: cp -R keeps the mode, and
+# --check compares bytes only, so nothing else would notice it being lost.
+keeps_skill_script_executable() {
+	put "$1/shared/skills/demo/run.sh" '#!/bin/sh\n'
+	chmod 755 "$1/shared/skills/demo/run.sh"
+	gen "$1"
+	expect_rc 0 || return 1
+	local f
+	for f in "$1/$KIT_HOME/.claude/skills/demo/run.sh" "$1/$CODEX_HOME/.agents/skills/demo/run.sh"; do
+		if [[ ! -x "$f" ]]; then
+			printf '%s lost its exec bit' "${f#"$1"/}"
+			return 1
+		fi
+	done
+}
+
 # with_gamma <fixture> <case function> [args...] -- adds the Claude-only
 # fixture agent, then runs the case.
 with_gamma() {
@@ -480,6 +496,8 @@ run_case "emit: keeps a rule's nested frontmatter first and puts the marker afte
 	"---\npaths:\n  - \"**/*.go\"\n---\n$(marker_text rules/scoped.md)\n\n# Scoped\n\nGo rule."
 run_case "emit: copies skill directories byte for byte, with no marker" \
 	copies_skill_tree
+run_case "emit: keeps the exec bit of a skill script in both kits" \
+	keeps_skill_script_executable
 run_case "emit: concatenates role core, one blank line, delegation.claude.md into ROLE.md" \
 	generates ROLE.md \
 	"$(marker_text 'role/ROLE.md + shared/role/delegation.claude.md')\n${SRC_ROLE}\n${SRC_DELEGATION}"

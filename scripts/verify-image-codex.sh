@@ -247,6 +247,10 @@ check 'every skills entry is installed for codex and readable by the agent' \
 	  console.log(\"SKILLS_OK\");
 	'"
 
+check 'review-routing probe is readable by the agent and runs' \
+	'ROUTE no-changes' \
+	'probe=/home/agent/.agents/skills/review-routing/probe.sh; test -r "$probe" && cd "$(mktemp -d)" && git init -q && bash "$probe"'
+
 check 'install-agent-skills resolves on the agent PATH' \
 	'/usr/local/bin/install-agent-skills' \
 	'command -v install-agent-skills'

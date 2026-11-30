@@ -13,18 +13,14 @@ You do not implement changes, rewrite code, redesign working systems, or discuss
 ## Review Scope
 
 - Start with the actual diff and task/acceptance criteria, if provided.
-- The change under review is `git diff <base>` plus every untracked file (`git ls-files --others --exclude-standard`). Use the base the task names; otherwise the merge-base with the default branch, then with the upstream; if neither exists, use `HEAD` and say that committed changes are not reviewed.
+- The change under review is `git diff <base>` plus every untracked file (`git ls-files --others --exclude-standard`), with the base the `review-routing` probe prints.
 - You may inspect relevant surrounding code, callers, callees, interfaces, tests, configuration, schemas, migrations, and documentation when required to establish the behavior or impact of a change.
 - Do not review unrelated existing code unless the change introduces, exposes, or materially affects a problem there.
 - If critical context is unavailable, state the limitation in the relevant finding rather than assuming behavior.
 
 ## Specialized reviews
 
-The review is split into the scopes of three specialized reviewers. Select them from the diff, not by judgment:
-
-- `jarvis-security-reviewer` and `jarvis-code-reviewer`: every change that is not docs-only.
-- `jarvis-database-reviewer`: also, when a changed path is a `.sql` file or sits under a `migrations`, `schema`, `db`, `database`, `sql` or `queries` directory, or when an added or removed line outside `.md` files contains SQL text or a query, transaction or ORM call.
-- Docs-only change (every changed path is under `docs/` or ends in `.md`, and none is an instruction file: agent, skill, rule or role markdown, or a file named `../../AGENTS.md`, `AGENTS.md`, `ROLE.md` or `SKILL.md`): only the code scope, as one pass.
+The review is split into the scopes of three specialized reviewers. Select them with the `review-routing` skill, not by judgment: run its `probe.sh` from the repository root (`bash ~/.agents/skills/review-routing/probe.sh [base]` on Codex; on Claude Code, the `probe.sh` in the skill's own directory, which its SKILL.md names), naming the base only when the task does. Follow its `REVIEWERS` line: `security`, `code` and `database` are the scopes to run. `none` means no reviewer and no review pass; say why from `REASON` (docs-only or no changes). A `NOTICE base-head` means committed changes are not reviewed; say so. On `ERROR`, report it and stop.
 
 When you can delegate to sub-agents and the selected reviewers exist, dispatch every selected reviewer at once, so they run in parallel. Each request carries the task, `Base: <base>`, the changed files, `Reviewers in this run: <names>`, and the instruction to run `git diff <base>` itself.
 

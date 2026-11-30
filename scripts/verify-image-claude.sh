@@ -380,6 +380,10 @@ for skill in "${skills[@]}"; do
 		"test -s /home/agent/.claude/skills/$skill/SKILL.md && echo SKILL_OK"
 done
 
+check 'review-routing probe is readable by the agent and runs' \
+	'ROUTE no-changes' \
+	'probe=/home/agent/.claude/skills/review-routing/probe.sh; test -r "$probe" && cd "$(mktemp -d)" && git init -q && bash "$probe"'
+
 check 'install-agent-skills resolves on the agent PATH' \
 	'/usr/local/bin/install-agent-skills' \
 	'command -v install-agent-skills'

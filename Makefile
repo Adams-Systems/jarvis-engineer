@@ -80,9 +80,10 @@ sync:
 verify: verify-sync verify-make verify-zap verify-launcher verify-kits
 	for agent in $(AGENTS); do $(MAKE) verify-image $$agent || exit 1; done
 
-## verify-sync: generator tests, then fail if the committed kit content drifted from shared/
+## verify-sync: generator and review-routing tests, then fail if the committed kit content drifted from shared/
 verify-sync:
 	./scripts/test-sync-agents.sh
+	./scripts/test-review-routing.sh
 	./scripts/sync-agents.sh --check
 
 ## verify-make: tests for the Makefile's agent dispatch
