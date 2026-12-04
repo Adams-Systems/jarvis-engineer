@@ -386,7 +386,7 @@ check 'review-routing probe is readable by the agent and runs' \
 
 check 'saved workflows are readable by the agent' \
 	'WORKFLOWS_OK' \
-	'cd /home/agent/.claude/workflows && test -r implement-review-loop.js && test -r jarvis-review.js && echo WORKFLOWS_OK'
+	'cd /home/agent/.claude/workflows && test -r jarvis-coder.js && test -r jarvis-review.js && echo WORKFLOWS_OK'
 
 check 'install-agent-skills resolves on the agent PATH' \
 	'/usr/local/bin/install-agent-skills' \
