@@ -182,7 +182,7 @@ expect "sync needs no agent" \
 	"$(dry sync)"
 
 # --- the Makefile runs these scripts directly, so each must be executable ---
-for script in verify-image-claude verify-image-codex verify-sandbox-claude verify-sandbox-codex stage-kit zap-api-scan test-zap-api-scan jarvis-sandbox test-jarvis-sandbox; do
+for script in verify-image-claude verify-image-codex verify-image-antigravity verify-sandbox-claude verify-sandbox-codex verify-sandbox-antigravity stage-kit zap-api-scan test-zap-api-scan jarvis-sandbox test-jarvis-sandbox jarvis-agy-deny-pg-writes test-jarvis-agy-deny-pg-writes; do
 	# find reads the mode bits; `test -x` also honours ACLs and root.
 	[[ -n "$(find "scripts/$script.sh" -perm -u+x 2>/dev/null)" ]] && mode=executable || mode=not-executable
 	expect "scripts/$script.sh is executable" "mode=executable" "mode=$mode"
