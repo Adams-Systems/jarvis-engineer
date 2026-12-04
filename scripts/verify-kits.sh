@@ -8,9 +8,9 @@
 # builder); these cases assert the built artifact and the descriptor's content,
 # and that the ai-memory block duplicated across kits has not drifted.
 #
-# Kits come in families keyed on their directory (claude or codex). Most cases
-# are per family; the ai-memory block is compared within a family, and only the
-# invariants that must match are compared across families.
+# Kits come in families keyed on their directory (claude, codex, or antigravity).
+# Most cases are per family; the ai-memory block is compared within a family,
+# and only the invariants that must match are compared across families.
 #
 # Usage: scripts/verify-kits.sh
 
@@ -51,7 +51,7 @@ spec_text() {
 	tr -s ' \n\t' ' ' <"$(descriptor "$1")"
 }
 
-# family_of <kit> -- the agent the kit is: its directory, claude or codex.
+# family_of <kit> -- the agent the kit is: its directory, claude, codex, or antigravity.
 family_of() {
 	basename "$1"
 }
@@ -143,6 +143,10 @@ CLAUDE_ALLOW=(code.claude.com)
 # The Codex kit's AGENTS.md shares Codex's instruction budget with the
 # workspace's own AGENTS.md; sync-agents.sh enforces the same number.
 AGENTS_MD_BUDGET=16384
+
+# Antigravity truncates rule files over 24,000 bytes; sync-agents.sh enforces
+# the same cap on every generated rule under .gemini/config/rules/.
+ANTIGRAVITY_RULE_BUDGET=24000
 
 # missing_base <kit> -- "COMPLETE", or the hosts absent from the allowlist.
 missing_base() {
@@ -407,6 +411,122 @@ codex_cases() {
 		"$([[ -f "$agents_md" && $(wc -c <"$agents_md") -le $AGENTS_MD_BUDGET ]] && echo WITHIN || echo OVER_OR_MISSING)"
 }
 
+# antigravity_cases <kit> <inspect output> -- Antigravity family only.
+antigravity_cases() {
+	local kit="$1" inspected="$2" text
+	text="$(spec_text "$kit")"
+
+	check "$kit builds as a v3 antigravity workload" \
+		'Schema: v3' "$inspected"
+
+	# 3 volume chowns + 1 restated settings hook + 6 jarvis-engineer install
+	# steps (init, ai-memory mcp/hooks, jarvis-pg-readonly, postgres, mysql)
+	# and 2 restated startup hooks + 5 jarvis-engineer startup steps.
+	check "$kit declares the antigravity hooks and its own" \
+		'10 install, 7 startup' "$inspected"
+
+	check "$kit launches with the jarvis-engineer agent" \
+		'--agent jarvis-engineer' "$inspected"
+
+	# A recipe FROM an image does not inherit its descriptor: without this the
+	# sandbox has no Google API key proxy injection.
+	check "$kit restates the published google credential" \
+		'service: google' "$text"
+
+	check "$kit declares the variables its hooks read" \
+		'DECLARED' "$(undeclared_env "$kit")"
+
+	check "$kit is built on the published antigravity base, pinned by digest" \
+		'PINNED' \
+		"$(grep -qE '^FROM docker\.io/sbx/antigravity-image:[^ ]+@sha256:[0-9a-f]{64} AS base-antigravity$' Dockerfile && echo PINNED || echo UNPINNED)"
+
+	check "$kit carries no Claude-only or Codex-only wiring" \
+		'CLEAN' \
+		"$(grep -qE 'claude mcp|restore-claude-plugins|jarvis-statusline|trust-codex-hooks|codex mcp' "$(descriptor "$kit")" \
+			&& echo FOREIGN || echo CLEAN)"
+
+	# Model credentials are injected by sbx's proxy; a key in the kit would be
+	# a secret in a committed file. Only the credential's `name: GEMINI_API_KEY`
+	# declaration (and comments) may mention it.
+	check "$kit declares no Gemini API key value" \
+		'CLEAN' \
+		"$(grep 'GEMINI_API_KEY' "$(descriptor "$kit")" \
+			| grep -vE '^[[:space:]]*#|^[[:space:]]*name: GEMINI_API_KEY$' \
+			| grep -q . && echo KEY || echo CLEAN)"
+
+	check "$kit registers the ai-memory MCP server with Antigravity" \
+		'"ai-memory", "install-mcp", "--client", "antigravity-cli", "--apply"' "$text"
+
+	check "$kit registers ai-memory hooks with Antigravity" \
+		'"ai-memory", "install-hooks", "--agent", "antigravity-cli", "--apply"' "$text"
+
+	# Defense-in-depth read-only guard for Postgres MCP: a narrowly-matched
+	# PreToolUse hook under its own top-level group key in hooks.json.
+	check "$kit merges the jarvis-pg-readonly PreToolUse hook" \
+		'jarvis-pg-readonly' "$text"
+
+	check "$kit invokes jarvis-agy-deny-pg-writes from PreToolUse" \
+		'/usr/local/bin/jarvis-agy-deny-pg-writes' "$text"
+
+	check "$kit matches all three postgres write tools in PreToolUse" \
+		'MATCHED' \
+		"$(grep -qE 'postgres_mcp_\(modify\|bulk_load_csv\|add_connection\)' "$(descriptor "$kit")" \
+			&& grep -q '"PreToolUse"' "$(descriptor "$kit")" \
+			&& echo MATCHED || echo MISSING)"
+
+	check "$kit points mysql at the host" \
+		'"MYSQL_HOST": "host.docker.internal"' "$text"
+
+	check "$kit keeps mysql read-only" \
+		'READONLY' \
+		"$(grep -qE 'ALLOW_DELETE_OPERATION.*false' "$(descriptor "$kit")" && echo READONLY || echo WRITABLE)"
+
+	check "$kit writes no mysql credential value into config" \
+		'CLEAN' \
+		"$(grep -qE '"MYSQL_(PASS|USER)"[[:space:]]*:' "$(descriptor "$kit")" && echo LEAKED || echo CLEAN)"
+
+	check "$kit degrades when credentials are absent" \
+		'skipping registration' "$text"
+
+	check "$kit turns postgres telemetry off" \
+		'--no-telemetry' "$text"
+
+	check "$kit writes no postgres connection string value into config" \
+		'CLEAN' \
+		"$(grep -qE '"POSTGRES_MCP_CONNECTION_STRING"[[:space:]]*:' "$(descriptor "$kit")" && echo LEAKED || echo CLEAN)"
+
+	check "$kit ships a role label" \
+		'PRESENT' \
+		"$([[ -s "$kit/files/home/.jarvis-role" ]] && echo PRESENT || echo MISSING)"
+
+	check "$kit generated rules are each within the $ANTIGRAVITY_RULE_BUDGET-byte cap" \
+		'WITHIN' \
+		"$(rules_dir="$kit/files/home/.gemini/config/rules"
+		   found=0; bad=""
+		   for f in "$rules_dir"/*.md; do
+		     [[ -f "$f" ]] || continue
+		     found=1
+		     if [[ $(wc -c <"$f") -gt $ANTIGRAVITY_RULE_BUDGET ]]; then
+		       bad="$bad $(basename "$f")"
+		     fi
+		   done
+		   if [[ $found -eq 0 ]]; then echo MISSING
+		   elif [[ -n "$bad" ]]; then echo "OVER:$bad"
+		   else echo WITHIN
+		   fi)"
+
+	check "$kit declares the Antigravity state volume" \
+		'path: /home/agent/.gemini/antigravity-cli' "$text"
+
+	check "$kit chowns the Antigravity state volume to the agent uid" \
+		'chown 1000:1000 /home/agent/.gemini/antigravity-cli' "$text"
+
+	# Mounting the host's shared skills store would risk hiding baked skills.
+	check "$kit does not restate agent-skills@1" \
+		'CLEAN' \
+		"$(grep -vE '^[[:space:]]*#' "$(descriptor "$kit")" | grep -q 'agent-skills@1' && echo RESTATED || echo CLEAN)"
+}
+
 # common_cases <kit> -- every family.
 common_cases() {
 	local kit="$1"
@@ -488,8 +608,9 @@ for kit in "${KITS[@]}"; do
 	# sbx pads the inspect columns; squeeze runs of spaces so cases match values.
 	claude) claude_cases "$kit" "$(BUILDX_BUILDER=$KIT_BUILDER sbx kit inspect "$(staged "$kit")" 2>&1 | tr -s ' ')" ;;
 	codex) codex_cases "$kit" "$(BUILDX_BUILDER=$KIT_BUILDER sbx kit inspect "$(staged "$kit")" 2>&1 | tr -s ' ')" ;;
+	antigravity) antigravity_cases "$kit" "$(BUILDX_BUILDER=$KIT_BUILDER sbx kit inspect "$(staged "$kit")" 2>&1 | tr -s ' ')" ;;
 	*)
-		printf 'FAIL %s is in agent/%s, which is neither claude nor codex\n' "$kit" "$(family_of "$kit")"
+		printf 'FAIL %s is in agent/%s, which is not claude, codex, or antigravity\n' "$kit" "$(family_of "$kit")"
 		fail=$((fail + 1))
 		;;
 	esac
@@ -538,30 +659,34 @@ invariants() {
 	printf 'volume: %s\n' "$(grep -o 'path: /var/lib/[^}]*' "$(descriptor "$1")" | tr -s ' \n\t' ' ')"
 	printf 'bind: %s\n' "$(spec_text "$1" | grep -o '"--bind", "[^"]*"')"
 	printf 'readiness: %s\n' "$(spec_text "$1" | grep -o 'server not ready after [0-9]*s')"
-	printf 'chown: %s\n' "$(spec_text "$1" | grep -o 'chown 1000:1000 [^"]*')"
+	printf 'chown: %s\n' "$(spec_text "$1" | grep -o 'chown 1000:1000 /var/lib/[^"]*')"
 }
 
-claude_ref="" codex_ref=""
+claude_ref="" codex_ref="" antigravity_ref=""
 for kit in "${KITS[@]}"; do
 	case "$(family_of "$kit")" in
 	claude) [[ -z "$claude_ref" ]] && claude_ref="$kit" ;;
 	codex) [[ -z "$codex_ref" ]] && codex_ref="$kit" ;;
+	antigravity) [[ -z "$antigravity_ref" ]] && antigravity_ref="$kit" ;;
 	esac
 done
-if [[ -n "$claude_ref" && -n "$codex_ref" ]]; then
-	if [[ "$(invariants "$claude_ref")" == "$(invariants "$codex_ref")" ]]; then
-		printf 'ok   %s keeps the cross-family invariants of %s\n' "$codex_ref" "$claude_ref"
-		pass=$((pass + 1))
-	else
-		printf 'FAIL %s breaks a cross-family invariant of %s\n' "$codex_ref" "$claude_ref"
-		diff <(invariants "$claude_ref") <(invariants "$codex_ref") | sed 's/^/     /'
-		fail=$((fail + 1))
+for other_ref in "$codex_ref" "$antigravity_ref"; do
+	if [[ -n "$claude_ref" && -n "$other_ref" ]]; then
+		if [[ "$(invariants "$claude_ref")" == "$(invariants "$other_ref")" ]]; then
+			printf 'ok   %s keeps the cross-family invariants of %s\n' "$other_ref" "$claude_ref"
+			pass=$((pass + 1))
+		else
+			printf 'FAIL %s breaks a cross-family invariant of %s\n' "$other_ref" "$claude_ref"
+			diff <(invariants "$claude_ref") <(invariants "$other_ref") | sed 's/^/     /'
+			fail=$((fail + 1))
+		fi
 	fi
-fi
+done
 
-# A Codex kit is the reason this script is family-aware; its absence is a
-# regression, not a vacuous pass.
+# A Codex kit and an Antigravity kit are the reason this script is family-aware;
+# either's absence is a regression, not a vacuous pass.
 check 'a Codex kit is present' 'PRESENT' "$([[ -n "$codex_ref" ]] && echo PRESENT || echo MISSING)"
+check 'an Antigravity kit is present' 'PRESENT' "$([[ -n "$antigravity_ref" ]] && echo PRESENT || echo MISSING)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
