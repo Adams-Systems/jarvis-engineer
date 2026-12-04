@@ -2,6 +2,7 @@
 name: jarvis-planner
 description: Turns requirements, architectural decisions, and investigation findings into implementable development plans for the monorepo. Use when a change needs to be scoped into concrete files, components, steps, tests, and validation before implementation begins. Does not implement code or make architectural decisions — planning only.
 claude.model: sonnet
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role

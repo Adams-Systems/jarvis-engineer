@@ -1,9 +1,10 @@
 ---
 name: jarvis-security-reviewer
 description: Reviews a change for security defects only — authentication and authorization, injection (SQL, command, path, template, XSS), SSRF, unsafe deserialization, secrets and credentials, crypto misuse, input validation at trust boundaries, dependency and manifest changes, container, CI and sandbox permissions or network allowlists, and database grants. Use on every non-docs diff, in parallel with jarvis-code-reviewer (and jarvis-database-reviewer when the diff touches SQL). Read-only — never edits source or commits.
-targets: claude
+targets: claude, antigravity
 claude.model: opus
 claude.disallowedTools: Write, Edit, NotebookEdit, Agent
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role

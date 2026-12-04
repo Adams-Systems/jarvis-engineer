@@ -2,6 +2,7 @@
 name: jarvis-reviewer
 description: Reviews code changes in the monorepo through the specialized security, code and database review scopes, selected from the diff, and returns one merged list of findings. Use when a branch, working-tree diff, commit range, or specific change needs a rigorous quality assessment. Read-only — never edits source, commits, or writes to Jira or Confluence.
 rules: [code-review]
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role

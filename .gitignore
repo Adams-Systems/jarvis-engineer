@@ -8,6 +8,9 @@ docs/
 # agent tooling) would otherwise keep them out of the commit and fail
 # sync-agents.sh --check in CI.
 !/agent/codex/files/home/.agents/
+# Generated Antigravity kit config. A user-global ignore of .gemini would
+# otherwise keep it out of the commit and fail sync-agents.sh --check in CI.
+!/agent/antigravity/files/home/.gemini/
 /build/
 # Reports written by scripts/zap-api-scan.sh.
 /zap-reports/

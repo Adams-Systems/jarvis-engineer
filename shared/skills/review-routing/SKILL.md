@@ -14,6 +14,7 @@ From inside the repository, through bash (the exec bit is not relied on):
 ```sh
 bash ~/.claude/skills/review-routing/probe.sh [base]    # Claude Code
 bash ~/.agents/skills/review-routing/probe.sh [base]    # Codex
+bash ~/.gemini/config/skills/review-routing/probe.sh [base]    # Antigravity
 ```
 
 Pass `base` only when the task names one (a commit, branch or tag). It must resolve to a commit and must not start with `-`.

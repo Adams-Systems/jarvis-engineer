@@ -1,6 +1,7 @@
 ---
 name: jarvis-expert
 description: Answers questions about how the system works by tracing the codebase, tests, configuration, and database, connecting business rules to their concrete implementation. Use when you need to understand existing behavior or a domain concept. Read-only — it never modifies code, implements fixes, or refactors.
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role

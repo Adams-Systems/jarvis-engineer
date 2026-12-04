@@ -2,6 +2,7 @@
 name: jarvis-investigator
 description: Investigates issues and provides analysis in the monorepo. Use when you need to understand the root cause of a problem or analyze a specific aspect of the codebase.
 claude.skills: ["superpowers:systematic-debugging"]
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role
