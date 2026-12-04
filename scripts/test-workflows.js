@@ -81,6 +81,7 @@ function probeResult(fields = {}) {
         reasons: [],
         notices: [],
         files: ['a.go'],
+        containerPaths: [],
         error: '',
         ...fields,
     }
@@ -535,6 +536,98 @@ test('report: findings that another reviewer also reported name that reviewer in
         reviews: {[AGENT.security]: rejects(finding()), [AGENT.code]: rejects(finding({issue: 'other'}))},
     })
     assert.ok(result.report.startsWith('Severity: MEDIUM (security; also: code)'))
+})
+
+test('probe: uses haiku at low effort and tightens schemas with additionalProperties: false and line.minimum', async () => {
+    const run = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult(),
+        reviews: allApprove(),
+    })
+    const probeCall = run.calls.find(c => c.agentType === 'general-purpose')
+    assert.strictEqual(probeCall.model, 'haiku')
+    assert.strictEqual(probeCall.effort, 'low')
+    assert.strictEqual(probeCall.schema.additionalProperties, false)
+    assert.ok(probeCall.schema.required.includes('containerPaths'))
+    for (const call of run.reviewerCalls) {
+        assert.strictEqual(call.schema.additionalProperties, false)
+        assert.strictEqual(call.schema.properties.findings.items.additionalProperties, false)
+        assert.strictEqual(call.schema.properties.findings.items.properties.line.minimum, 1)
+    }
+})
+
+test('container surface: cross-checked against probe.files and forwarded only to security reviewer', async () => {
+    const run = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult({
+            reviewers: ['security', 'code', 'database'],
+            files: ['Dockerfile', 'migrations/001.sql'],
+            containerPaths: ['./Dockerfile', 'not-in-diff.dockerfile'],
+        }),
+        reviews: allApprove(),
+    })
+    const secCall = run.reviewerCalls.find(c => c.agentType === AGENT.security)
+    const codeCall = run.reviewerCalls.find(c => c.agentType === AGENT.code)
+    const dbCall = run.reviewerCalls.find(c => c.agentType === AGENT.database)
+    assert.ok(secCall.prompt.includes('Container surface:'))
+    assert.ok(secCall.prompt.includes('Dockerfile'))
+    assert.ok(!secCall.prompt.includes('not-in-diff.dockerfile'))
+    assert.ok(!codeCall.prompt.includes('Container surface:'))
+    assert.ok(!dbCall.prompt.includes('Container surface:'))
+    assert.ok(run.logs.some(l => /container surface: Dockerfile/.test(l)))
+})
+
+test('prompt: FILES list is capped at 100 and logs omitted count (no silent cap)', async () => {
+    const files = Array.from({length: 105}, (_, i) => `pkg/f${i}.go`)
+    const run = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult({files}),
+        reviews: allApprove(),
+    })
+    assert.ok(run.logs.some(l => /capped at 100; 5 file\(s\) omitted/.test(l)))
+    for (const call of run.reviewerCalls) {
+        assert.ok(call.prompt.includes('pkg/f0.go'))
+        assert.ok(call.prompt.includes('pkg/f99.go'))
+        assert.ok(!call.prompt.includes('pkg/f100.go'))
+        assert.ok(call.prompt.includes('5 more file(s) omitted'))
+    }
+})
+
+test('skip route: untrusted probe.base is not returned on skip', async () => {
+    const {result} = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult({...DOCS_ONLY_PROBE, base: 'origin/main; rm -rf /'}),
+        reviews: {},
+    })
+    assert.strictEqual(result.status, 'docs-only')
+    assert.strictEqual(result.base, '')
+})
+
+test('report: non-positive line (0) is treated as no line', async () => {
+    const {result} = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult(),
+        reviews: {[AGENT.security]: rejects(finding({line: 0, file: 'x.go'})), [AGENT.code]: approves()},
+    })
+    assert.ok(result.report.includes('Location: x.go\n'))
+    assert.strictEqual(result.findings[0].line, undefined)
+})
+
+test('logs: records routing selection and unexpected probe exit codes', async () => {
+    const okRun = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult(),
+        reviews: allApprove(),
+    })
+    assert.ok(okRun.logs.some(l => /reviewers: jarvis-security-reviewer, jarvis-code-reviewer/.test(l)))
+
+    const errRun = await execute('jarvis-review', {
+        args: undefined,
+        probe: probeResult({exitCode: 127}),
+        reviews: allApprove(),
+    })
+    assert.ok(errRun.logs.some(l => /probe exited 127/.test(l)))
+    assert.ok(errRun.logs.some(l => /running all reviewers/.test(l)))
 })
 
 // Case M: the merge shared with implement-review-loop must agree.
