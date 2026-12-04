@@ -104,7 +104,7 @@ startup_registrations() {
 	awk '
 	/^        startup:/ { on = 1; next }
 	/^        (install|files):/ || /^    - type:/ { on = 0 }
-	on && $0 !~ /^[[:space:]]*#/ && /install-mcp|install-hooks|mcp add|mcp remove|restore-claude-plugins|jarvis-statusline --install|trust-codex-hooks|mcp_servers\.(mysql|postgres)/ {
+	on && $0 !~ /^[[:space:]]*#/ && /install-mcp|install-hooks|mcp add|mcp remove|restore-claude-plugins|jarvis-statusline --install|trust-codex-hooks|mcp_servers\.(mysql|postgres)|mcpServers\.(mysql|postgres)|jarvis-pg-readonly|jarvis-agy-deny-pg-writes/ {
 		if ($0 ~ /mcp-gateway/) next
 		print "STARTUP:" $0; found = 1
 	}
@@ -331,7 +331,7 @@ codex_cases() {
 	# reject the command line.
 	check "$kit keeps the inherited no-approval entrypoint" \
 		'CLEAN' \
-		"$(sed -n '/^FROM common AS codex$/,$p' Dockerfile | grep -qE '^(ENTRYPOINT|CMD).*dangerously-bypass-approvals-and-sandbox' && echo OVERRIDDEN || echo CLEAN)"
+		"$(awk '/^FROM common AS codex$/{on=1; next} /^FROM /{on=0} on' Dockerfile | grep -qE '^(ENTRYPOINT|CMD).*dangerously-bypass-approvals-and-sandbox' && echo OVERRIDDEN || echo CLEAN)"
 
 	# hook-mode pretrust (spike S7): only ai-memory's hooks are trusted, by
 	# trust-codex-hooks. A blanket bypass would also run any other hook.
@@ -468,9 +468,9 @@ antigravity_cases() {
 	check "$kit invokes jarvis-agy-deny-pg-writes from PreToolUse" \
 		'/usr/local/bin/jarvis-agy-deny-pg-writes' "$text"
 
-	check "$kit matches all three postgres write tools in PreToolUse" \
+	check "$kit matches call_mcp_tool and all three postgres write tools in PreToolUse" \
 		'MATCHED' \
-		"$(grep -qE 'postgres_mcp_\(modify\|bulk_load_csv\|add_connection\)' "$(descriptor "$kit")" \
+		"$(grep -qE '\^\(call_mcp_tool\|\.\*postgres_mcp_\(modify\|bulk_load_csv\|add_connection\)\.\*\)\$' "$(descriptor "$kit")" \
 			&& grep -q '"PreToolUse"' "$(descriptor "$kit")" \
 			&& echo MATCHED || echo MISSING)"
 

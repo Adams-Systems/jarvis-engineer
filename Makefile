@@ -40,7 +40,7 @@ SANDBOX ?= $(SANDBOX_$(AGENT))
 KIT_DIR     := ./build/kits/$(KIT_NAME_$(AGENT))
 KIT_BUILDER := kit-builder
 
-.PHONY: help claude codex antigravity build template verify-image sandbox verify-sandbox sync verify verify-sync verify-make verify-workflows verify-zap verify-launcher verify-kits clean
+.PHONY: help claude codex antigravity build template verify-image sandbox verify-sandbox sync verify verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits clean
 
 ## help: list the targets
 help:
@@ -78,8 +78,8 @@ sandbox:
 sync:
 	./scripts/sync-agents.sh
 
-## verify: static checks (sync, dispatch, workflows, zap script, launcher, kits, all images). Use verify-sandbox <agent> for the live ones.
-verify: verify-sync verify-make verify-workflows verify-zap verify-launcher verify-kits
+## verify: static checks (sync, dispatch, workflows, zap script, launcher, antigravity hooks, kits, all images). Use verify-sandbox <agent> for the live ones.
+verify: verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits
 	for agent in $(AGENTS); do $(MAKE) verify-image $$agent || exit 1; done
 
 ## verify-sync: generator and review-routing tests, then fail if the committed kit content drifted from shared/
@@ -103,6 +103,10 @@ verify-zap:
 ## verify-launcher: tests for scripts/jarvis-sandbox.sh (stub sbx, no sandbox is created)
 verify-launcher:
 	./scripts/test-jarvis-sandbox.sh
+
+## verify-agy-hooks: unit tests for the Antigravity Postgres PreToolUse hook (needs jq)
+verify-agy-hooks:
+	./scripts/test-jarvis-agy-deny-pg-writes.sh
 
 ## verify-image <agent>: static acceptance checks against the built image
 verify-image:

@@ -76,6 +76,19 @@ read-only postgres_mcp_query|{"toolCall":{"name":"postgres_mcp_query","args":{}}
 read-only prefixed mcp(postgres/postgres_mcp_list_tables)|{"toolCall":{"name":"mcp(postgres/postgres_mcp_list_tables)","args":{}}}|allow|["decision"]|
 unrelated read_file|{"toolCall":{"name":"read_file","args":{}}}|allow|["decision"]|
 unrelated run_command|{"toolCall":{"name":"run_command","args":{}}}|allow|["decision"]|
+lazy call_mcp_tool postgres_mcp_modify (toolCall.args)|{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"postgres","ToolName":"postgres_mcp_modify","Arguments":{}}}}|deny|["decision","reason"]|postgres_mcp_modify
+lazy call_mcp_tool postgres_mcp_bulk_load_csv (toolCall.arguments)|{"toolCall":{"name":"call_mcp_tool","arguments":{"ServerName":"postgres","ToolName":"postgres_mcp_bulk_load_csv","Arguments":{}}}}|deny|["decision","reason"]|postgres_mcp_bulk_load_csv
+lazy call_mcp_tool postgres_mcp_add_connection (tool_input)|{"tool_name":"call_mcp_tool","tool_input":{"ServerName":"postgres","ToolName":"postgres_mcp_add_connection","Arguments":{}}}|deny|["decision","reason"]|postgres_mcp_add_connection
+lazy call_mcp_tool missing ToolName|{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"postgres"}}}|deny|["decision","reason"]|Invalid PreToolUse payload
+lazy call_mcp_tool empty ToolName|{"toolCall":{"name":"call_mcp_tool","args":{"ToolName":""}}}|deny|["decision","reason"]|Invalid PreToolUse payload
+lazy call_mcp_tool non-string ToolName|{"toolCall":{"name":"call_mcp_tool","args":{"ToolName":123}}}|deny|["decision","reason"]|Invalid PreToolUse payload
+lazy call_mcp_tool allowed postgres_mcp_query|{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"postgres","ToolName":"postgres_mcp_query","Arguments":{}}}}|allow|["decision"]|
+lazy call_mcp_tool allowed memory_query|{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"ai-memory","ToolName":"memory_query","Arguments":{}}}}|allow|["decision"]|
+empty object JSON|{}|deny|["decision","reason"]|Invalid PreToolUse payload
+missing toolCall.name|{"toolCall":{}}|deny|["decision","reason"]|Invalid PreToolUse payload
+empty toolCall.name|{"toolCall":{"name":""}}|deny|["decision","reason"]|Invalid PreToolUse payload
+null toolCall.name|{"toolCall":{"name":null}}|deny|["decision","reason"]|Invalid PreToolUse payload
+non-string toolCall.name|{"toolCall":{"name":123}}|deny|["decision","reason"]|Invalid PreToolUse payload
 empty stdin||deny|["decision","reason"]|Invalid PreToolUse payload
 malformed JSON (bare word)|not json|deny|["decision","reason"]|Invalid PreToolUse payload
 malformed JSON (unclosed brace)|{"toolCall":|deny|["decision","reason"]|Invalid PreToolUse payload
