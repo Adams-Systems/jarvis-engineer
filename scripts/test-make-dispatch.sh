@@ -174,6 +174,12 @@ expect "verify runs the zap script tests" \
 expect "verify runs the launcher tests" \
 	"./scripts/test-jarvis-sandbox.sh" \
 	"$(dry verify)"
+expect "verify runs the antigravity hook tests" \
+	"./scripts/test-jarvis-agy-deny-pg-writes.sh" \
+	"$(dry verify)"
+expect "verify-agy-hooks runs the antigravity hook tests" \
+	"./scripts/test-jarvis-agy-deny-pg-writes.sh" \
+	"$(dry verify-agy-hooks)"
 expect "clean removes the staged kits" \
 	"rm -rf build/kits" \
 	"$(dry clean)"

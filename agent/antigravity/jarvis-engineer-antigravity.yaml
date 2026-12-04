@@ -178,7 +178,7 @@ capabilities:
                   if jq '."jarvis-pg-readonly" = {
                     "PreToolUse": [
                       {
-                        "matcher": ".*postgres_mcp_(modify|bulk_load_csv|add_connection).*",
+                        "matcher": "^(call_mcp_tool|.*postgres_mcp_(modify|bulk_load_csv|add_connection).*)$",
                         "hooks": [
                           {
                             "type": "command",
