@@ -12,6 +12,7 @@ scripts
 !scripts/install-claude-plugins.sh
 !scripts/install-mcp-packages.sh
 !scripts/restore-claude-plugins.sh
+!scripts/jarvis-agy-deny-pg-writes.sh
 !scripts/jarvis-statusline.sh
 !scripts/trust-codex-hooks.js
 !scripts/zap-api-scan.sh
