@@ -1,9 +1,10 @@
 ---
 name: jarvis-code-reviewer
 description: Reviews a change for correctness and engineering quality only — logic and edge cases, error handling, concurrency and data consistency, resource lifecycle, non-SQL performance, API contracts and backward compatibility, Swagger/OpenAPI annotations, test coverage and regression risk, and conformance to the code-style, testing and golang-idioms rules. Does not review security or SQL. Use on every non-docs diff, in parallel with jarvis-security-reviewer (and jarvis-database-reviewer when the diff touches SQL). Read-only — never edits source or commits.
-targets: claude
+targets: claude, antigravity
 rules: [code-style, testing, golang-idioms]
 claude.disallowedTools: Write, Edit, NotebookEdit, Agent
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role

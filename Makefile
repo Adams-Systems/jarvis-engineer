@@ -2,12 +2,12 @@
 #
 #   make template claude
 #   make sandbox codex SANDBOX=scratch
-AGENTS      := claude codex
+AGENTS      := claude codex antigravity
 AGENT_VERBS := build template verify-image sandbox verify-sandbox
 
 .DEFAULT_GOAL := help
 
-# `claude` and `codex` are empty goals (below); naming one is what selects it.
+# `claude`, `codex`, and `antigravity` are empty goals (below); naming one is what selects it.
 # `override` so an `AGENT=` on the command line cannot swap the agent the guard
 # below validated for another one.
 override AGENT := $(firstword $(filter $(AGENTS),$(MAKECMDGOALS)))
@@ -17,16 +17,18 @@ override AGENT := $(firstword $(filter $(AGENTS),$(MAKECMDGOALS)))
 # prerequisite would race the recipes it is meant to stop.
 ifneq ($(filter $(AGENT_VERBS),$(MAKECMDGOALS)),)
 ifneq ($(words $(filter $(AGENTS),$(MAKECMDGOALS))),1)
-$(error usage: make $(firstword $(filter $(AGENT_VERBS),$(MAKECMDGOALS))) claude|codex (name exactly one agent))
+$(error usage: make $(firstword $(filter $(AGENT_VERBS),$(MAKECMDGOALS))) claude|codex|antigravity (name exactly one agent))
 endif
 endif
 
 # Per-agent facts: the kit name (the stem of agent/<agent>/<name>.yaml, which
 # sbx also takes as the agent name) and the default sandbox name.
-KIT_NAME_claude := jarvis-engineer
-KIT_NAME_codex  := jarvis-engineer-codex
-SANDBOX_claude  := jarvis-engineer
-SANDBOX_codex   := jarvis-engineer-codex
+KIT_NAME_claude      := jarvis-engineer
+KIT_NAME_codex       := jarvis-engineer-codex
+KIT_NAME_antigravity := jarvis-engineer-antigravity
+SANDBOX_claude       := jarvis-engineer
+SANDBOX_codex        := jarvis-engineer-codex
+SANDBOX_antigravity  := jarvis-engineer-antigravity
 
 IMAGE   := jarvis-engineer:$(AGENT)
 SANDBOX ?= $(SANDBOX_$(AGENT))
@@ -38,13 +40,13 @@ SANDBOX ?= $(SANDBOX_$(AGENT))
 KIT_DIR     := ./build/kits/$(KIT_NAME_$(AGENT))
 KIT_BUILDER := kit-builder
 
-.PHONY: help claude codex build template verify-image sandbox verify-sandbox sync verify verify-sync verify-make verify-workflows verify-zap verify-launcher verify-kits clean
+.PHONY: help claude codex antigravity build template verify-image sandbox verify-sandbox sync verify verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits clean
 
 ## help: list the targets
 help:
 	@sed -n 's/^## //p' $(MAKEFILE_LIST)
 
-claude codex:
+claude codex antigravity:
 	@:
 
 ## build <agent>: build the sandbox template image jarvis-engineer:<agent>
@@ -72,12 +74,12 @@ sandbox:
 	BUILDX_BUILDER=$(KIT_BUILDER) sbx create --name $(SANDBOX) --env-file .env $(KIT_DIR) .
 	./scripts/verify-sandbox-$(AGENT).sh $(SANDBOX)
 
-## sync: regenerate the kit content of agent/claude/ and agent/codex/ from shared/
+## sync: regenerate the kit content of agent/claude/, agent/codex/, and agent/antigravity/ from shared/
 sync:
 	./scripts/sync-agents.sh
 
-## verify: static checks (sync, dispatch, workflows, zap script, launcher, kits, both images). Use verify-sandbox <agent> for the live ones.
-verify: verify-sync verify-make verify-workflows verify-zap verify-launcher verify-kits
+## verify: static checks (sync, dispatch, workflows, zap script, launcher, antigravity hooks, kits, all images). Use verify-sandbox <agent> for the live ones.
+verify: verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits
 	for agent in $(AGENTS); do $(MAKE) verify-image $$agent || exit 1; done
 
 ## verify-sync: generator and review-routing tests, then fail if the committed kit content drifted from shared/
@@ -101,6 +103,10 @@ verify-zap:
 ## verify-launcher: tests for scripts/jarvis-sandbox.sh (stub sbx, no sandbox is created)
 verify-launcher:
 	./scripts/test-jarvis-sandbox.sh
+
+## verify-agy-hooks: unit tests for the Antigravity Postgres PreToolUse hook (needs jq)
+verify-agy-hooks:
+	./scripts/test-jarvis-agy-deny-pg-writes.sh
 
 ## verify-image <agent>: static acceptance checks against the built image
 verify-image:

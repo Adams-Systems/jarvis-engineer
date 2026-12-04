@@ -1,9 +1,10 @@
 ---
 name: jarvis-database-reviewer
 description: Reviews a change for database defects only — SQL files, migrations, schema and DDL, SQL embedded in code, query and ORM calls, transactions and locking, indexes, N+1 query loops, migration safety and rollback, PII columns and MySQL dialect correctness. Use when the review trigger probe finds SQL surface in the diff, in parallel with jarvis-security-reviewer and jarvis-code-reviewer. Read-only — never edits source or commits.
-targets: claude
+targets: claude, antigravity
 claude.skills: ["sql-code-review", "sql-optimization"]
 claude.disallowedTools: Write, Edit, NotebookEdit, Agent
+antigravity.tools: [read_file, run_command, manage_task, search_web]
 ---
 
 # Role

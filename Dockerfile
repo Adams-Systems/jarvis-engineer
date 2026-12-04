@@ -1,9 +1,9 @@
-# One Dockerfile for both agents' sandbox templates. Build with
-# `make build claude|codex`, which passes --target and AGENT together.
+# One Dockerfile for all agents' sandbox templates. Build with
+# `make build claude|codex|antigravity`, which passes --target and AGENT together.
 #
-# `common` holds what both images install; `claude` and `codex` add what only
-# one of them needs. The two bases differ, so Docker builds `common` once per
-# agent: what is shared is the source of those layers, not their cache.
+# `common` holds what every image installs; `claude`, `codex`, and `antigravity`
+# add what only one of them needs. The bases differ, so Docker builds `common`
+# once per agent: what is shared is the source of those layers, not their cache.
 #
 # AGENT defaults to `missing` rather than to an agent: a build that forgets it
 # lands on the base-missing stage below and fails there, instead of silently
@@ -33,15 +33,21 @@ ARG AGENT=missing
 # The codex base is Docker's published v3 Codex kit, for the same reason and
 # pinned the same way. It already carries node, npm and the codex CLI, which
 # lives under /opt/codex and is reached through /usr/local/bin/codex.
+# The antigravity base is Docker's published Antigravity image (built on
+# shell-docker, so it carries dockerd, the start-docker label, node >= 22.20,
+# and /home/agent/.local/bin/agy), pinned by index digest. Its descriptor is
+# not inherited, so agent/antigravity/jarvis-engineer-antigravity.yaml restates
+# the capabilities it needs.
 FROM docker.io/docker/sbx-kit-claude:2.1.314@sha256:5698d4430c206770c1243c7ac08a504133b0c31b2ae6ef002efb46653b156b76 AS base-claude
 FROM docker.io/docker/sbx-kit-codex:0.166.0@sha256:179f79321d55be5c826e0aa4531f2389193bcc3f5785ca1c8ddef95d995e7d0c AS base-codex
+FROM docker.io/sbx/antigravity-image:latest@sha256:d547374ee20917275e9991d05a68d0a2fe9898f801a15c0147394af4997d5839 AS base-antigravity
 
 FROM base-claude AS base-missing
 # The classic builder (DOCKER_BUILDKIT=0) builds every stage up to --target,
 # so this must fail only when AGENT really was not passed.
 ARG AGENT
 RUN test "${AGENT}" != missing \
-  || { echo "AGENT build arg is required; use: make build claude|codex" >&2; exit 1; }
+  || { echo "AGENT build arg is required; use: make build claude|codex|antigravity" >&2; exit 1; }
 
 FROM base-${AGENT} AS common
 
@@ -341,3 +347,43 @@ USER agent
 # from the base (`codex --dangerously-bypass-approvals-and-sandbox`), so it is
 # not repeated; Codex's default model is rejected for ChatGPT-account logins.
 CMD ["--model", "gpt-5.6-terra"]
+
+
+FROM common AS antigravity
+
+# See the claude stage: the target and AGENT must agree.
+ARG AGENT
+RUN test "${AGENT}" = antigravity \
+  || { echo "target antigravity needs --build-arg AGENT=antigravity (got '${AGENT}'); use: make build antigravity" >&2; exit 1; }
+
+# The kit content generated from shared/ (agents, rules index, skills, full
+# rules under ~/.jarvis/rules, and the role label). A v3 kit has no files/home
+# injection, and sbx keeps the image's home on create, so the image carries it.
+# Copied before the skills install, which adds to ~/.gemini/config/skills.
+COPY --chown=1000:1000 agent/antigravity/files/home/ /home/agent/
+
+# PreToolUse hook that hard-denies Postgres MCP write tools. Lives outside
+# $HOME so it survives any per-sandbox home/config rewrite.
+COPY scripts/jarvis-agy-deny-pg-writes.sh /usr/local/bin/jarvis-agy-deny-pg-writes
+RUN chmod 0755 /usr/local/bin/jarvis-agy-deny-pg-writes
+
+# Bake the third-party skills listed in config.json under `skills`, into
+# ~/.gemini/config/skills where Antigravity reads them. See the claude stage.
+COPY scripts/install-agent-skills.sh /usr/local/bin/install-agent-skills
+RUN chmod 0755 /usr/local/bin/install-agent-skills \
+  && su agent -s /bin/sh -c "HOME=/home/agent install-agent-skills antigravity"
+
+# Fail the build rather than ship an image whose Antigravity-only pieces do not work.
+RUN su agent -s /bin/sh -c 'test -x /usr/local/share/ai-memory/hooks/antigravity-cli/session-start.sh' \
+  && su agent -s /bin/sh -c '/home/agent/.local/bin/agy --version' \
+  && su agent -s /bin/sh -c 'test -r /home/agent/.gemini/config/agents/engineer.md' \
+  && su agent -s /bin/sh -c 'test -r /home/agent/.gemini/config/agents/security-reviewer.md' \
+  && su agent -s /bin/sh -c 'test -r /home/agent/.gemini/config/rules/jarvis-rules-index.md' \
+  && su agent -s /bin/sh -c 'printf '\''{"toolCall":{"name":"postgres_mcp_modify","args":{}}}'\'' | /usr/local/bin/jarvis-agy-deny-pg-writes | jq -e '\''.decision == "deny"'\'' >/dev/null'
+
+USER agent
+
+# Unlike the Claude and Codex bases, the Antigravity base has Entrypoint
+# ["tini", "--"] and puts `agy --dangerously-skip-permissions` in Cmd (spike S1),
+# so CMD must include `agy --dangerously-skip-permissions` before `--agent`.
+CMD ["agy", "--dangerously-skip-permissions", "--agent", "jarvis-engineer"]

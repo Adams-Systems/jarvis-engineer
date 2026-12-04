@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Acceptance tests for the Makefile's agent dispatch: `make <verb> claude|codex`.
+# Acceptance tests for the Makefile's agent dispatch: `make <verb> claude|codex|antigravity`.
 #
 # Positive cases read `make -n` output, so nothing is built or created. Negative
 # cases run make for real with stub docker/sbx binaries on PATH: the stubs record
@@ -64,6 +64,7 @@ refuse() {
 	status=$?
 	expect "$name exits 2" "status=2" "status=$status"
 	expect "$name prints the usage line" "usage: make" "$out"
+	expect "$name lists all three agents in usage" "claude|codex|antigravity" "$out"
 	expect "$name reaches neither docker nor sbx" "calls=0" "calls=$(stub_calls)"
 }
 
@@ -76,15 +77,24 @@ expect "build claude targets the claude stage" \
 expect "build codex targets the codex stage" \
 	"docker build --target codex --build-arg AGENT=codex -t jarvis-engineer:codex ." \
 	"$(dry build codex)"
+expect "build antigravity targets the antigravity stage" \
+	"docker build --target antigravity --build-arg AGENT=antigravity -t jarvis-engineer:antigravity ." \
+	"$(dry build antigravity)"
 expect "the agent may come before the verb" \
 	"docker build --target codex --build-arg AGENT=codex -t jarvis-engineer:codex ." \
 	"$(dry codex build)"
+expect "antigravity may come before the verb" \
+	"docker build --target antigravity --build-arg AGENT=antigravity -t jarvis-engineer:antigravity ." \
+	"$(dry antigravity build)"
 expect "verify-image claude runs the claude script on the claude tag" \
 	"./scripts/verify-image-claude.sh jarvis-engineer:claude" \
 	"$(dry verify-image claude)"
 expect "verify-image codex runs the codex script on the codex tag" \
 	"./scripts/verify-image-codex.sh jarvis-engineer:codex" \
 	"$(dry verify-image codex)"
+expect "verify-image antigravity runs the antigravity script on the antigravity tag" \
+	"./scripts/verify-image-antigravity.sh jarvis-engineer:antigravity" \
+	"$(dry verify-image antigravity)"
 # sbx builds a local v3 kit from its own directory, so template and sandbox
 # stage the kit first and point sbx at the staged directory.
 expect "template claude stages the claude kit" \
@@ -96,6 +106,15 @@ expect "template claude builds the staged kit through sbx" \
 expect "template claude verifies the image it built" \
 	"./scripts/verify-image-claude.sh jarvis-engineer:claude" \
 	"$(dry template claude)"
+expect "template antigravity stages the antigravity kit" \
+	"./scripts/stage-kit.sh antigravity" \
+	"$(dry template antigravity)"
+expect "template antigravity builds the staged kit through sbx" \
+	"BUILDX_BUILDER=kit-builder sbx kit inspect ./build/kits/jarvis-engineer-antigravity" \
+	"$(dry template antigravity)"
+expect "template antigravity verifies the image it built" \
+	"./scripts/verify-image-antigravity.sh jarvis-engineer:antigravity" \
+	"$(dry template antigravity)"
 expect "template no longer loads a tarball" \
 	"NO_TARBALL" \
 	"$(dry template claude | grep -q 'template load' && echo TARBALL || echo NO_TARBALL)"
@@ -123,6 +142,18 @@ expect "SANDBOX override reaches the live verifier" \
 expect "verify-sandbox codex runs the codex verifier on the default sandbox" \
 	"./scripts/verify-sandbox-codex.sh jarvis-engineer-codex" \
 	"$(dry verify-sandbox codex)"
+expect "sandbox antigravity recreates the antigravity sandbox from the antigravity kit" \
+	"BUILDX_BUILDER=kit-builder sbx create --name jarvis-engineer-antigravity --env-file .env ./build/kits/jarvis-engineer-antigravity ." \
+	"$(dry sandbox antigravity)"
+expect "sandbox antigravity verifies the sandbox it created" \
+	"./scripts/verify-sandbox-antigravity.sh jarvis-engineer-antigravity" \
+	"$(dry sandbox antigravity)"
+expect "SANDBOX override works for antigravity" \
+	"BUILDX_BUILDER=kit-builder sbx create --name probe --env-file .env ./build/kits/jarvis-engineer-antigravity ." \
+	"$(dry sandbox antigravity SANDBOX=probe)"
+expect "verify-sandbox antigravity runs the antigravity verifier on the default sandbox" \
+	"./scripts/verify-sandbox-antigravity.sh jarvis-engineer-antigravity" \
+	"$(dry verify-sandbox antigravity)"
 
 # --- agent-agnostic verbs name no agent -----------------------------------
 expect "verify checks both images" \
@@ -130,6 +161,9 @@ expect "verify checks both images" \
 	"$(dry verify)"
 expect "verify checks the codex image too" \
 	"./scripts/verify-image-codex.sh jarvis-engineer:codex" \
+	"$(dry verify)"
+expect "verify checks the antigravity image too" \
+	"./scripts/verify-image-antigravity.sh jarvis-engineer:antigravity" \
 	"$(dry verify)"
 expect "verify runs the dispatch tests" \
 	"./scripts/test-make-dispatch.sh" \
@@ -140,6 +174,12 @@ expect "verify runs the zap script tests" \
 expect "verify runs the launcher tests" \
 	"./scripts/test-jarvis-sandbox.sh" \
 	"$(dry verify)"
+expect "verify runs the antigravity hook tests" \
+	"./scripts/test-jarvis-agy-deny-pg-writes.sh" \
+	"$(dry verify)"
+expect "verify-agy-hooks runs the antigravity hook tests" \
+	"./scripts/test-jarvis-agy-deny-pg-writes.sh" \
+	"$(dry verify-agy-hooks)"
 expect "clean removes the staged kits" \
 	"rm -rf build/kits" \
 	"$(dry clean)"
@@ -148,7 +188,7 @@ expect "sync needs no agent" \
 	"$(dry sync)"
 
 # --- the Makefile runs these scripts directly, so each must be executable ---
-for script in verify-image-claude verify-image-codex verify-sandbox-claude verify-sandbox-codex stage-kit zap-api-scan test-zap-api-scan jarvis-sandbox test-jarvis-sandbox; do
+for script in verify-image-claude verify-image-codex verify-image-antigravity verify-sandbox-claude verify-sandbox-codex verify-sandbox-antigravity stage-kit zap-api-scan test-zap-api-scan jarvis-sandbox test-jarvis-sandbox jarvis-agy-deny-pg-writes test-jarvis-agy-deny-pg-writes; do
 	# find reads the mode bits; `test -x` also honours ACLs and root.
 	[[ -n "$(find "scripts/$script.sh" -perm -u+x 2>/dev/null)" ]] && mode=executable || mode=not-executable
 	expect "scripts/$script.sh is executable" "mode=executable" "mode=$mode"
@@ -167,6 +207,7 @@ refuse "verify-image without an agent" verify-image
 refuse "sandbox without an agent" sandbox
 refuse "verify-sandbox without an agent" verify-sandbox
 refuse "build with two agents" build claude codex
+refuse "build with claude and antigravity" build claude antigravity
 
 # --- bare make lists the verbs instead of building ------------------------
 out="$(stubbed)"

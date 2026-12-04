@@ -35,14 +35,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 CLAUDE_HOME=agent/claude/files/home
 CODEX_HOME=agent/codex/files/home
+ANTIGRAVITY_HOME=agent/antigravity/files/home
 
 # The kit paths this script owns, relative to each kit home.
 CLAUDE_OWNED="ROLE.md .claude/agents .claude/rules .claude/skills"
 CODEX_OWNED=".codex/AGENTS.md .codex/agents .agents/skills .jarvis/rules"
+ANTIGRAVITY_OWNED=".gemini/config/agents .gemini/config/rules .gemini/config/skills .jarvis/rules"
 
-# Where the Codex kit's rule files land inside the sandbox; the AGENTS.md
-# rules index points here.
+# Where the Codex and Antigravity kits' rule files land inside the sandbox; the
+# rules indexes point here.
 CODEX_RULES_DIR=/home/agent/.jarvis/rules
+ANTIGRAVITY_RULES_DIR=/home/agent/.jarvis/rules
+
+# Antigravity truncates rule files over 24,000 bytes; fail rather than emit a
+# truncated rule file.
+ANTIGRAVITY_RULE_MAX_BYTES=24000
 
 # Codex reads the global and the workspace AGENTS.md together; keep ours small
 # enough to leave room for a repo's own.
@@ -51,9 +58,9 @@ AGENTS_MD_BUDGET=16384
 # Agent frontmatter keys. Widen deliberately: a key that reaches a target
 # unreviewed is how a guess becomes a contract. codex.sandbox_mode is left out
 # on purpose: Codex does not enforce it per agent under sbx (spike S6).
-# `targets: claude` is generator metadata, never emitted: the agent gets only
-# its Claude file (Claude is the only valid value).
-AGENT_KEYS="name description rules targets claude.model claude.skills claude.disallowedTools codex.model_reasoning_effort"
+# `targets` is generator metadata, never emitted: a comma-separated list of
+# targets from {claude, codex, antigravity} (empty means all three).
+AGENT_KEYS="name description rules targets claude.model claude.skills claude.disallowedTools codex.model_reasoning_effort antigravity.tools"
 AGENT_REQUIRED="name description"
 
 SKILL_KEYS="name description"
@@ -185,6 +192,63 @@ check_rules_list() {
 	return $status
 }
 
+# check_antigravity_tools <shared-relative agent path> <frontmatter key lines file>
+#
+# `antigravity.tools: [a, b]` -- non-empty list of bare tool names ([a-z0-9_-]+).
+check_antigravity_tools() {
+	local rel="$1" value
+	value="$(key_value "$2" antigravity.tools)"
+	[[ -z "$value" ]] && return 0
+	if ! awk -v v="$value" 'BEGIN {
+		if (v !~ /^\[.*\]$/) exit 1
+		inner = substr(v, 2, length(v) - 2)
+		gsub(/^[ \t]+|[ \t]+$/, "", inner)
+		if (inner == "") exit 1
+		n = split(inner, items, ",")
+		for (i = 1; i <= n; i++) {
+			item = items[i]
+			gsub(/^[ \t]+|[ \t]+$/, "", item)
+			if (item !~ /^[a-z0-9_-]+$/) exit 1
+		}
+	}'; then
+		invalid "$rel" "antigravity.tools must be a [a, b] list of bare tool names ([a-z0-9_-]+)"
+		return 1
+	fi
+}
+
+# check_targets <shared-relative agent path> <targets value>
+#
+# Comma-separated list of targets from {claude, codex, antigravity}; empty means all.
+check_targets() {
+	local rel="$1" value="$2"
+	[[ -z "$value" ]] && return 0
+	if ! awk -v v="$value" 'BEGIN {
+		n = split(v, items, ",")
+		for (i = 1; i <= n; i++) {
+			item = items[i]
+			gsub(/^[ \t]+|[ \t]+$/, "", item)
+			if (item != "claude" && item != "codex" && item != "antigravity") exit 1
+		}
+	}'; then
+		invalid "$rel" "targets must be a comma-separated list of claude, codex, antigravity (got $value)"
+		return 1
+	fi
+}
+
+# target_enabled <targets value> <target> -- succeeds if targets is empty or lists <target>.
+target_enabled() {
+	[[ -z "$1" ]] && return 0
+	awk -v v="$1" -v t="$2" 'BEGIN {
+		n = split(v, items, ",")
+		for (i = 1; i <= n; i++) {
+			item = items[i]
+			gsub(/^[ \t]+|[ \t]+$/, "", item)
+			if (item == t) exit 0
+		}
+		exit 1
+	}'
+}
+
 # lint_neutral <shared-relative path>
 #
 # Neutral sources feed every target, so a Claude path or tool name in them
@@ -251,11 +315,11 @@ validate_rule() {
 	fi
 }
 
-# emit_agent <shared-relative path> <Claude output file> <Codex agents dir>
+# emit_agent <shared-relative path> <Claude output file> <Codex agents dir> <Antigravity output file>
 #
-# Agent names are unique across every agent, whatever its targets: Claude keys
-# sub-agents by name and Codex names the TOML file after it. $AGENT_NAMES holds
-# the names seen so far in this build.
+# Agent names are unique across every agent, whatever its targets: Claude and
+# Antigravity key sub-agents by name and Codex names the TOML file after it.
+# $AGENT_NAMES holds the names seen so far in this build.
 emit_agent() {
 	local rel="$1" src="$SHARED/$1" close keys name quoted targets
 	if ! close="$(frontmatter_close "$src" flat "$AGENT_KEYS" "$AGENT_REQUIRED")"; then
@@ -267,6 +331,7 @@ emit_agent() {
 	keys="$WORK/keys"
 	sed -n "2,$((close - 1))p" "$src" >"$keys"
 	check_rules_list "$rel" "$keys" || return 1
+	check_antigravity_tools "$rel" "$keys" || return 1
 	no_control_chars "$rel" "$src" || return 1
 
 	name="$(key_value "$keys" name)"
@@ -289,29 +354,46 @@ emit_agent() {
 	fi
 	printf '%s\n' "$name" >>"$AGENT_NAMES"
 	targets="$(key_value "$keys" targets)"
-	if [[ -n "$targets" && "$targets" != claude ]]; then
-		invalid "$rel" "targets must be claude (got $targets)"
-		return 1
+	check_targets "$rel" "$targets" || return 1
+
+	if target_enabled "$targets" claude; then
+		{
+			printf -- '---\n'
+			# `rules` is not a Claude field (the declared rules are inlined
+			# into the body below); `targets` is ours; claude.<k> is emitted
+			# as <k>; codex.<k> and antigravity.<k> are not Claude's.
+			awk '{
+				key = substr($0, 1, index($0, ":") - 1)
+				if (key == "rules" || key == "targets" || key ~ /^codex\./ || key ~ /^antigravity\./) next
+				if (key ~ /^claude\./) $0 = substr($0, 8)
+				print
+			}' "$keys"
+			printf -- '---\n'
+			marker "$rel"
+			claude_agent_body "$src" "$close" "$keys"
+		} >"$2"
 	fi
 
-	{
-		printf -- '---\n'
-		# `rules` is not a Claude field (the declared rules are inlined
-		# into the body below); `targets` is ours; claude.<k> is emitted
-		# as <k>; codex.<k> is not Claude's.
-		awk '{
-			key = substr($0, 1, index($0, ":") - 1)
-			if (key == "rules" || key == "targets" || key ~ /^codex\./) next
-			if (key ~ /^claude\./) $0 = substr($0, 8)
-			print
-		}' "$keys"
-		printf -- '---\n'
-		marker "$rel"
-		claude_agent_body "$src" "$close" "$keys"
-	} >"$2"
+	if target_enabled "$targets" codex; then
+		emit_codex_agent "$rel" "$close" "$keys" "$3/$name.toml"
+	fi
 
-	[[ "$targets" == claude ]] && return 0
-	emit_codex_agent "$rel" "$close" "$keys" "$3/$name.toml"
+	if target_enabled "$targets" antigravity; then
+		{
+			printf -- '---\n'
+			# `rules` is inlined into the body; `targets`, claude.<k> and
+			# codex.<k> are omitted; antigravity.<k> is emitted as <k>.
+			awk '{
+				key = substr($0, 1, index($0, ":") - 1)
+				if (key == "rules" || key == "targets" || key ~ /^claude\./ || key ~ /^codex\./) next
+				if (key ~ /^antigravity\./) $0 = substr($0, 13)
+				print
+			}' "$keys"
+			printf -- '---\n'
+			marker "$rel"
+			claude_agent_body "$src" "$close" "$keys"
+		} >"$4"
+	fi
 }
 
 # claude_agent_body <agent source> <closing fence line> <key lines file>
@@ -368,12 +450,12 @@ emit_codex_agent() {
 	} >"$4"
 }
 
-# emit_rule <shared-relative path> <Claude output file> <Codex output file>
+# emit_rule <shared-relative path> <Claude output file> <Codex output file> <Antigravity output file>
 #
 # Claude: the marker goes after a leading frontmatter block (Claude reads it
 # from line 1), otherwise on line 1; the block itself is passed through
-# untouched. Codex: the block is Claude path scoping and noise in a prompt, so
-# it is dropped and the marker goes on line 1.
+# untouched. Codex and Antigravity: the block is Claude path scoping and noise
+# in a prompt, so it is dropped and the marker goes on line 1.
 emit_rule() {
 	local rel="$1" src="$SHARED/$1" close
 	validate_rule "$rel" || return 1
@@ -381,6 +463,7 @@ emit_rule() {
 		marker "$rel"
 		rule_body "$rel"
 	} >"$3"
+	cp "$3" "$4"
 	if [[ "$(head -n 1 "$src")" != "---" ]]; then
 		{
 			marker "$rel"
@@ -396,10 +479,10 @@ emit_rule() {
 	} >"$2"
 }
 
-# emit_skill <shared-relative skill dir> <Claude output dir> <Codex output dir>
+# emit_skill <shared-relative skill dir> <Claude output dir> <Codex output dir> <Antigravity output dir>
 #
 # Skills are copied byte for byte with no marker: SKILL.md is a standard
-# format both targets read, and only its standard keys are allowed.
+# format all targets read, and only its standard keys are allowed.
 emit_skill() {
 	local rel="$1" close
 	if [[ ! -f "$SHARED/$rel/SKILL.md" ]]; then
@@ -412,6 +495,7 @@ emit_skill() {
 	fi
 	cp -R "$SHARED/$rel" "$2"
 	cp -R "$SHARED/$rel" "$3"
+	cp -R "$SHARED/$rel" "$4"
 }
 
 # ends_with_newline <shared-relative path> -- concatenated sources must, or
@@ -471,13 +555,73 @@ emit_agents_md() {
 	fi
 }
 
-# build <dir> -- generate every owned path under <dir>/claude and <dir>/codex;
-# non-zero if any source is invalid. All diagnostics of a stage are printed,
-# not just the first; an invalid rule stops before the agents that inline it.
+# emit_antigravity_engineer <output file> -- orchestrator agent definition for
+# Antigravity: frontmatter, marker, neutral role core, Antigravity delegation
+# fragment, and rules index pointing to /home/agent/.jarvis/rules/.
+emit_antigravity_engineer() {
+	local status=0 src name
+	ends_with_newline role/ROLE.md || status=1
+	ends_with_newline role/delegation.antigravity.md || status=1
+	[[ $status -eq 0 ]] || return 1
+	{
+		printf -- '---\n'
+		printf 'name: jarvis-engineer\n'
+		printf 'description: Senior Software Engineer responsible for orchestrating agents according to the role and responsibilities of an engineer.\n'
+		printf 'tools: [read_file, edit_file, write_file, run_command, manage_task, search_web, invoke_subagent, define_subagent, manage_subagents, send_message, ask_question, update_steps, run_workflow]\n'
+		printf -- '---\n'
+		marker 'role/ROLE.md + shared/role/delegation.antigravity.md + rules index'
+		cat "$SHARED/role/ROLE.md"
+		printf '\n'
+		cat "$SHARED/role/delegation.antigravity.md"
+		printf '\n## Rules index\n\n'
+		for src in "$SHARED"/rules/*.md; do
+			[[ -e "$src" ]] || continue
+			name="${src##*/}"
+			name="${name%.md}"
+			printf -- '- `%s`: %s (`%s/%s.md`)\n' "$name" "$(rule_heading "rules/$name.md")" "$ANTIGRAVITY_RULES_DIR" "$name"
+		done
+	} >"$1"
+}
+
+# emit_antigravity_rules_index <rules output dir> -- compact model_decision
+# index pointing to full rule files under /home/agent/.jarvis/rules/, asserting
+# every generated file under <rules output dir> stays <= ANTIGRAVITY_RULE_MAX_BYTES.
+emit_antigravity_rules_index() {
+	local dir="$1" src name out size
+	{
+		printf -- '---\n'
+		printf 'trigger: model_decision\n'
+		printf 'description: Index of full Jarvis engineering rules stored under /home/agent/.jarvis/rules/\n'
+		printf -- '---\n'
+		marker 'rules/*.md'
+		printf 'Read the applicable full rule file(s) from `%s/<name>.md` before editing or reviewing code.\n\n' "$ANTIGRAVITY_RULES_DIR"
+		for src in "$SHARED"/rules/*.md; do
+			[[ -e "$src" ]] || continue
+			name="${src##*/}"
+			name="${name%.md}"
+			printf -- '- `%s`: %s (`%s/%s.md`)\n' "$name" "$(rule_heading "rules/$name.md")" "$ANTIGRAVITY_RULES_DIR" "$name"
+		done
+	} >"$dir/jarvis-rules-index.md"
+	for out in "$dir"/*.md; do
+		[[ -e "$out" ]] || continue
+		size="$(wc -c <"$out" | tr -d ' ')"
+		if [[ "$size" -gt "$ANTIGRAVITY_RULE_MAX_BYTES" ]]; then
+			invalid "rules" "Antigravity rule ${out##*/} would be $size bytes, over the $ANTIGRAVITY_RULE_MAX_BYTES-byte limit"
+			return 1
+		fi
+	done
+}
+
+# build <dir> -- generate every owned path under <dir>/claude, <dir>/codex and
+# <dir>/antigravity; non-zero if any source is invalid. All diagnostics of a
+# stage are printed, not just the first; an invalid rule stops before the
+# agents that inline it.
 build() {
-	local claude="$1/claude" codex="$1/codex" status=0 src rel rules_ok=1
+	local claude="$1/claude" codex="$1/codex" antigravity="$1/antigravity" status=0 src rel rules_ok=1
 	mkdir -p "$claude/.claude/agents" "$claude/.claude/rules" "$claude/.claude/skills" \
-		"$codex/.codex/agents" "$codex/.agents/skills" "$codex/.jarvis/rules"
+		"$codex/.codex/agents" "$codex/.agents/skills" "$codex/.jarvis/rules" \
+		"$antigravity/.gemini/config/agents" "$antigravity/.gemini/config/rules" \
+		"$antigravity/.gemini/config/skills" "$antigravity/.jarvis/rules"
 
 	emit_role "$claude/ROLE.md" || status=1
 
@@ -488,24 +632,26 @@ build() {
 	for src in "$SHARED"/rules/*.md; do
 		[[ -e "$src" ]] || continue
 		rel="rules/${src##*/}"
-		emit_rule "$rel" "$claude/.claude/rules/${src##*/}" "$codex/.jarvis/rules/${src##*/}" || rules_ok=0
+		emit_rule "$rel" "$claude/.claude/rules/${src##*/}" "$codex/.jarvis/rules/${src##*/}" "$antigravity/.jarvis/rules/${src##*/}" || rules_ok=0
 	done
 	[[ $rules_ok -eq 1 ]] || return 1
 
 	for src in "$SHARED"/agents/*.md; do
 		[[ -e "$src" ]] || continue
 		rel="agents/${src##*/}"
-		emit_agent "$rel" "$claude/.claude/agents/${src##*/}" "$codex/.codex/agents" || status=1
+		emit_agent "$rel" "$claude/.claude/agents/${src##*/}" "$codex/.codex/agents" "$antigravity/.gemini/config/agents/${src##*/}" || status=1
 	done
 
 	for src in "$SHARED"/skills/*/; do
 		[[ -d "$src" ]] || continue
 		src="${src%/}"
 		rel="skills/${src##*/}"
-		emit_skill "$rel" "$claude/.claude/skills/${src##*/}" "$codex/.agents/skills/${src##*/}" || status=1
+		emit_skill "$rel" "$claude/.claude/skills/${src##*/}" "$codex/.agents/skills/${src##*/}" "$antigravity/.gemini/config/skills/${src##*/}" || status=1
 	done
 
 	emit_agents_md "$codex/.codex/AGENTS.md" || status=1
+	emit_antigravity_engineer "$antigravity/.gemini/config/agents/engineer.md" || status=1
+	emit_antigravity_rules_index "$antigravity/.gemini/config/rules" || status=1
 	return $status
 }
 
@@ -579,7 +725,7 @@ trap 'rm -rf "$WORK"' EXIT
 trap 'exit 2' HUP INT TERM
 
 if ! build "$WORK/out"; then
-	printf 'sync-agents: invalid source; %s and %s left unchanged\n' "$CLAUDE_HOME" "$CODEX_HOME" >&2
+	printf 'sync-agents: invalid source; %s, %s and %s left unchanged\n' "$CLAUDE_HOME" "$CODEX_HOME" "$ANTIGRAVITY_HOME" >&2
 	exit 2
 fi
 
@@ -587,6 +733,7 @@ if [[ $check -eq 1 ]]; then
 	drift=0
 	report_drift "$WORK/out/claude" "$CLAUDE_HOME" "$CLAUDE_OWNED" || drift=1
 	report_drift "$WORK/out/codex" "$CODEX_HOME" "$CODEX_OWNED" || drift=1
+	report_drift "$WORK/out/antigravity" "$ANTIGRAVITY_HOME" "$ANTIGRAVITY_OWNED" || drift=1
 	if [[ $drift -ne 0 ]]; then
 		printf 'run: make sync\n'
 		exit 1
@@ -595,4 +742,5 @@ if [[ $check -eq 1 ]]; then
 fi
 
 install_owned "$WORK/out/claude" "$CLAUDE_HOME" "$CLAUDE_OWNED" &&
-	install_owned "$WORK/out/codex" "$CODEX_HOME" "$CODEX_OWNED" || exit 2
+	install_owned "$WORK/out/codex" "$CODEX_HOME" "$CODEX_OWNED" &&
+	install_owned "$WORK/out/antigravity" "$ANTIGRAVITY_HOME" "$ANTIGRAVITY_OWNED" || exit 2

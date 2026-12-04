@@ -24,6 +24,7 @@ FILTER="${1:-}"
 
 KIT_SKILL=agent/claude/files/home/.claude/skills/review-routing
 CODEX_SKILL=agent/codex/files/home/.agents/skills/review-routing
+ANTIGRAVITY_SKILL=agent/antigravity/files/home/.gemini/config/skills/review-routing
 EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
 TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-review-routing.XXXXXX")"
@@ -375,7 +376,8 @@ docs_only_gets_no_reviewer() {
 	local f
 	for f in shared/agents/reviewer.md \
 		agent/claude/files/home/.claude/agents/reviewer.md \
-		agent/codex/files/home/.codex/agents/jarvis-reviewer.toml; do
+		agent/codex/files/home/.codex/agents/jarvis-reviewer.toml \
+		agent/antigravity/files/home/.gemini/config/agents/reviewer.md; do
 		if [[ ! -f "$ROOT/$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1
@@ -397,29 +399,40 @@ docs_only_gets_no_reviewer() {
 
 # holds_no_routing_rules: none of the consumers may carry the routing regexes
 # or the base fallback chain; they call probe.sh.
+_check_no_routing_rules() {
+	local f="$1"
+	if grep -Eq 'git merge-base|\\\.sql\$|migrations\?|DOCS_PATH|INSTRUCTION_PATH|SQL_PATH|routeByPath' "$ROOT/$f"; then
+		printf '%s holds a copy of the routing rules' "$f"
+		return 1
+	fi
+	if ! grep -Fq 'review-routing/probe.sh' "$ROOT/$f" && [[ "$f" != shared/agents/reviewer.md && "$f" != shared/role/delegation.claude.md ]]; then
+		printf '%s does not call review-routing/probe.sh' "$f"
+		return 1
+	fi
+}
+
 holds_no_routing_rules() {
 	local f
-	for f in shared/role/delegation.claude.md shared/agents/reviewer.md \
-		agent/claude/files/home/.claude/workflows/jarvis-coder.js \
-		agent/claude/files/home/.claude/workflows/jarvis-review.js; do
+	for f in shared/role/delegation.claude.md shared/role/delegation.antigravity.md shared/agents/reviewer.md; do
 		if [[ ! -f "$ROOT/$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1
 		fi
-		if grep -Eq 'git merge-base|\\\.sql\$|migrations\?|DOCS_PATH|INSTRUCTION_PATH|SQL_PATH|routeByPath' "$ROOT/$f"; then
-			printf '%s holds a copy of the routing rules' "$f"
-			return 1
-		fi
-		if ! grep -Fq 'review-routing/probe.sh' "$ROOT/$f" && [[ "$f" != shared/agents/reviewer.md && "$f" != shared/role/delegation.claude.md ]]; then
-			printf '%s does not call review-routing/probe.sh' "$f"
-			return 1
+		_check_no_routing_rules "$f" || return 1
+	done
+	# Workflow files are supplied by the plugin and no longer bundled in git;
+	# check them when present locally.
+	for f in agent/claude/files/home/.claude/workflows/jarvis-coder-workflow.js \
+		agent/claude/files/home/.claude/workflows/jarvis-review-workflow.js; do
+		if [[ -f "$ROOT/$f" ]]; then
+			_check_no_routing_rules "$f" || return 1
 		fi
 	done
 }
 
 generated_copies_are_executable() {
 	local f
-	for f in shared/skills/review-routing/probe.sh "$KIT_SKILL/probe.sh" "$CODEX_SKILL/probe.sh"; do
+	for f in shared/skills/review-routing/probe.sh "$KIT_SKILL/probe.sh" "$CODEX_SKILL/probe.sh" "$ANTIGRAVITY_SKILL/probe.sh"; do
 		if [[ ! -x "$ROOT/$f" ]]; then
 			printf '%s is missing or not executable' "$f"
 			return 1
@@ -484,6 +497,10 @@ run_case "instruction: .codex/AGENTS.md is reviewed" \
 	untracked_routes review "security code" .codex/AGENTS.md '# x\n'
 run_case "instruction: .agents/skills/x.md is reviewed" \
 	untracked_routes review "security code" .agents/skills/x.md '# x\n'
+run_case "instruction: .gemini/config/agents/x.md is reviewed" \
+	untracked_routes review "security code" .gemini/config/agents/x.md '# x\n'
+run_case "instruction: GEMINI.md is reviewed" \
+	untracked_routes review "security code" GEMINI.md '# x\n'
 run_case "docs-only: renaming a doc into docs/ stays docs-only" \
 	renamed_routes old.md docs/old.md docs-only none
 run_case "instruction: renaming .claude/agents/x.md into docs/ is reviewed" \

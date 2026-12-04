@@ -1,0 +1,387 @@
+# syntax=docker/sandbox-kit:3
+#
+# The jarvis-engineer Antigravity kit, in sandbox-kit v3. This workload is built
+# FROM Docker's published Antigravity image (see the Dockerfile's
+# base-antigravity). A recipe built FROM a kit/image does not inherit its
+# descriptor, so the Antigravity capabilities this kit still needs are restated
+# below, marked "from sbx/antigravity-kit". Re-verify them when that pin moves.
+#
+# Not restated: agent-skills@1. Mounting the host's shared skills store would
+# risk hiding the skills this image bakes under ~/.gemini/config/skills.
+#
+# This file is hand-owned. `make sandbox antigravity` stages it, with the
+# Dockerfile and everything that Dockerfile COPYs, into
+# build/kits/jarvis-engineer-antigravity/ and creates the sandbox from there.
+# The agent name is that directory's name.
+schemaVersion: "3"
+kind: workload
+displayName: Jarvis Engineer (Antigravity)
+description: "Senior Software Engineer responsible for orchestrating agents according to the role and responsibilities of an engineer, on Antigravity."
+
+args:
+    # Selects the Dockerfile's stages: `common` is built FROM base-${AGENT}, and
+    # the staged recipe ends in `FROM antigravity`. Not a choice: the one value
+    # is the agent this kit is.
+    agent:
+        default: antigravity
+        enum: [antigravity]
+        buildArg: AGENT
+        description: Agent stage of the jarvis-engineer Dockerfile
+
+capabilities:
+    - type: com.docker.sandbox/sbx@1
+
+    - type: com.docker.sandbox/network-policy@1
+      config:
+        runtime:
+            allow:
+                # --- from sbx/antigravity-kit ---------------------------------
+                - accounts.google.com
+                - oauth2.googleapis.com
+                - www.googleapis.com
+                - lh3.googleusercontent.com
+                - aicode.googleapis.com
+                - cloudcode-pa.googleapis.com
+                - daily-cloudcode-pa.googleapis.com
+                - generativelanguage.googleapis.com
+                - antigravity.google
+                - antigravity.google.com
+                - antigravity-unleash.goog
+                - play.googleapis.com
+                - safebrowsing.googleapis.com
+                - www.gstatic.com
+                - antigravity-cli-auto-updater-974169037036.us-central1.run.app
+                - storage.googleapis.com
+                - archive.ubuntu.com
+                - security.ubuntu.com
+                - ports.ubuntu.com
+                - download.docker.com
+                # --- base: identical in every kit -----------------------------
+                - host.docker.internal
+                - gateway.docker.internal
+                - github.com
+                - api.github.com
+                - raw.githubusercontent.com
+                - objects.githubusercontent.com
+                - proxy.golang.org
+                - sum.golang.org
+                - vuln.go.dev
+                - go.dev
+                - pkg.go.dev
+                - registry.npmjs.org
+                - registry.yarnpkg.com
+                - registry-1.docker.io
+                - auth.docker.io
+                - production.cloudflare.docker.com
+
+    # --- from sbx/antigravity-kit ---------------------------------------------
+    - type: com.docker.sandbox/credential@1
+      optional: true
+      description: Google / Gemini API access (API key or Google OAuth)
+      config:
+        service: google
+        phase: runtime
+        apiKey:
+            name: GEMINI_API_KEY
+            proxyManaged: true
+            inject:
+                - {domain: generativelanguage.googleapis.com, header: x-goog-api-key, format: "%s"}
+
+    # --- shared ai-memory block -----------------------------------------------
+    # Duplicated across the kits: a v3 set may list only published kit images,
+    # so it cannot be factored into a local shared kit. scripts/verify-kits.sh
+    # asserts the copies stay in agreement. The environment it relies on
+    # (AI_MEMORY_DATA_DIR, GOMODCACHE, GOCACHE) is ENV in the Dockerfile's
+    # common stage.
+    - type: com.docker.sandbox/volume@1
+      description: ai-memory store
+      config: {path: /var/lib/ai-memory, size: 5g, mode: "0755"}
+    - type: com.docker.sandbox/volume@1
+      description: Go module and build caches
+      config: {path: /var/lib/go, size: 10g, mode: "0755"}
+    - type: com.docker.sandbox/volume@1
+      description: Antigravity CLI OAuth state, settings, and conversation history
+      config: {path: /home/agent/.gemini/antigravity-cli, size: 2g, mode: "0755"}
+
+    # One lifecycle@1 per kit (it is a singleton): volume hand-overs first,
+    # then the restated Antigravity settings hook, then jarvis-engineer's
+    # registrations.
+    - type: com.docker.sandbox/lifecycle@1
+      config:
+        install:
+            # Volumes are mounted before install runs, and install runs as root,
+            # so this is the only place the volumes' root:root ownership can be
+            # handed over. The antigravity-cli volume must be chowned before
+            # settings.json is seeded below.
+            - command: "chown 1000:1000 /var/lib/ai-memory"
+              user: "0"
+              description: Give the agent user ownership of the memory volume
+
+            - command: "chown 1000:1000 /var/lib/go"
+              user: "0"
+              description: Give the agent user ownership of the Go cache volume
+
+            - command: "chown 1000:1000 /home/agent/.gemini/antigravity-cli"
+              user: "0"
+              description: Give the agent user ownership of the Antigravity state volume
+
+            # --- from sbx/antigravity-kit -------------------------------------
+            # Seed ~/.gemini/antigravity-cli/settings.json from the auth mode
+            # the engine surfaces as SBX_CRED_GOOGLE_MODE. When `apikey`, point
+            # agy at the Gemini API provider so proxyManaged GEMINI_API_KEY
+            # applies; otherwise remove modelProvider so Google OAuth works.
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  set -e
+                  mkdir -p /home/agent/.gemini/antigravity-cli
+                  CFG=/home/agent/.gemini/antigravity-cli/settings.json
+                  [ -s "$CFG" ] || printf '{}\n' > "$CFG"
+                  tmp="${CFG}.tmp"
+                  if [ "${SBX_CRED_GOOGLE_MODE:-}" = "apikey" ]; then
+                    jq '.modelProvider = "gemini"' "$CFG" > "$tmp" && mv "$tmp" "$CFG"
+                  else
+                    jq 'del(.modelProvider)' "$CFG" > "$tmp" && mv "$tmp" "$CFG"
+                  fi
+              env: [SBX_CRED_GOOGLE_MODE]
+              user: agent
+              description: Seed Antigravity CLI settings.json from SBX_CRED_GOOGLE_MODE
+
+            # --- jarvis-engineer ----------------------------------------------
+            - command: ["ai-memory", "init"]
+              env: [AI_MEMORY_DATA_DIR, AI_MEMORY_AUTH_TOKEN]
+              user: agent
+              description: Create the data directory layout before the registrations below
+
+            - command: ["ai-memory", "install-mcp", "--client", "antigravity-cli", "--apply"]
+              env: [AI_MEMORY_DATA_DIR, AI_MEMORY_AUTH_TOKEN]
+              user: agent
+              description: Register the ai-memory MCP server with Antigravity
+
+            - command: ["ai-memory", "install-hooks", "--agent", "antigravity-cli", "--apply"]
+              env: [AI_MEMORY_DATA_DIR, AI_MEMORY_AUTH_TOKEN]
+              user: agent
+              description: Register ai-memory lifecycle hooks with Antigravity
+
+            # Defense-in-depth read-only guard for Postgres MCP: runs after
+            # ai-memory install-hooks so it merges under its own top-level group
+            # key ("jarvis-pg-readonly") and cannot be clobbered.
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  HOOKS=/home/agent/.gemini/config/hooks.json
+                  mkdir -p /home/agent/.gemini/config
+                  [ -s "$HOOKS" ] || printf '{}\n' > "$HOOKS"
+                  tmp="${HOOKS}.tmp"
+                  if jq '."jarvis-pg-readonly" = {
+                    "PreToolUse": [
+                      {
+                        "matcher": "^(call_mcp_tool|.*postgres_mcp_(modify|bulk_load_csv|add_connection).*)$",
+                        "hooks": [
+                          {
+                            "type": "command",
+                            "command": "/usr/local/bin/jarvis-agy-deny-pg-writes"
+                          }
+                        ]
+                      }
+                    ]
+                  }' "$HOOKS" > "$tmp" && mv "$tmp" "$HOOKS"; then
+                    :
+                  else
+                    rm -f "$tmp"
+                    echo "hooks: could not register jarvis-pg-readonly PreToolUse hook" >&2
+                  fi
+                  exit 0
+              user: agent
+              description: Register the read-only Postgres PreToolUse hook in hooks.json
+
+            # --- postgres -----------------------------------------------------
+            # Microsoft's postgres-mcp. Reads POSTGRES_MCP_CONNECTION_STRING
+            # from the sandbox process environment (never written into
+            # mcp_config.json). Supply it at creation time via --env-file .env
+            # with a read-only database role and host.docker.internal.
+            # Write tools are also hard-denied by the PreToolUse hook above.
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  CONFIG=/home/agent/.gemini/config/mcp_config.json
+                  if [ -z "$POSTGRES_MCP_CONNECTION_STRING" ]; then
+                    echo "postgres: POSTGRES_MCP_CONNECTION_STRING unset, skipping registration (pass --env-file)" >&2
+                    exit 0
+                  fi
+                  mkdir -p /home/agent/.gemini/config
+                  [ -s "$CONFIG" ] || printf '{"mcpServers":{}}\n' > "$CONFIG"
+                  tmp="${CONFIG}.tmp"
+                  if jq '.mcpServers = (.mcpServers // {}) | .mcpServers.postgres = {
+                    "command": "npx",
+                    "args": ["-y", "@microsoft/postgres-mcp", "run", "--no-telemetry"]
+                  }' "$CONFIG" > "$tmp" && mv "$tmp" "$CONFIG"; then
+                    :
+                  else
+                    rm -f "$tmp"
+                    echo "postgres: MCP registration failed" >&2
+                  fi
+                  exit 0
+              env: [POSTGRES_MCP_CONNECTION_STRING]
+              user: agent
+              description: Register the Postgres MCP server with Antigravity
+
+            # --- mysql --------------------------------------------------------
+            # Dials host.docker.internal:3306 directly. Credentials (MYSQL_USER,
+            # MYSQL_PASS) are inherited from the sandbox environment and never
+            # written into mcp_config.json.
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  CONFIG=/home/agent/.gemini/config/mcp_config.json
+                  if [ -z "$MYSQL_USER" ]; then
+                    echo "mysql: MYSQL_USER unset, skipping registration (pass --env-file)" >&2
+                    exit 0
+                  fi
+                  mkdir -p /home/agent/.gemini/config
+                  [ -s "$CONFIG" ] || printf '{"mcpServers":{}}\n' > "$CONFIG"
+                  tmp="${CONFIG}.tmp"
+                  if jq '.mcpServers = (.mcpServers // {}) | .mcpServers.mysql = {
+                    "command": "npx",
+                    "args": ["-y", "@benborla29/mcp-server-mysql"],
+                    "env": {
+                      "MYSQL_HOST": "host.docker.internal",
+                      "MYSQL_PORT": "3306",
+                      "ALLOW_INSERT_OPERATION": "false",
+                      "ALLOW_UPDATE_OPERATION": "false",
+                      "ALLOW_DELETE_OPERATION": "false",
+                      "ALLOW_DDL_OPERATION": "false"
+                    }
+                  }' "$CONFIG" > "$tmp" && mv "$tmp" "$CONFIG"; then
+                    :
+                  else
+                    rm -f "$tmp"
+                    echo "mysql: MCP registration failed" >&2
+                  fi
+                  exit 0
+              env: [MYSQL_USER]
+              user: agent
+              description: Register the read-only MySQL MCP server with Antigravity
+
+        startup:
+            # --- from sbx/antigravity-kit -------------------------------------
+            - command: ["sh", "-c", "command -v apt-get > /dev/null 2>&1 && (apt-get update -qq -y > /dev/null 2>&1 || true)"]
+              user: "root"
+              background: true
+              description: Update apt package cache in background
+
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  [ -n "$MCP_GATEWAY_URL" ] || exit 0
+                  mkdir -p /home/agent/.gemini/config
+                  cfg=/home/agent/.gemini/config/mcp_config.json
+                  [ -s "$cfg" ] || printf '{"mcpServers":{}}\n' > "$cfg"
+                  tmp="${cfg}.tmp"
+                  if jq --arg url "$MCP_GATEWAY_URL" --arg token "$MCP_SENTINEL_TOKEN_NAME" \
+                    '.mcpServers = (.mcpServers // {}) | .mcpServers["mcp-gateway"] = {
+                      "serverUrl": $url,
+                      "headers": {
+                        "Authorization": ("Bearer " + $token)
+                      }
+                    }' "$cfg" > "$tmp" && mv "$tmp" "$cfg"; then
+                    :
+                  else
+                    rm -f "$tmp"
+                    echo "mcp-gateway: registration failed" >&2
+                  fi
+                  exit 0
+              env: [MCP_GATEWAY_URL, MCP_SENTINEL_TOKEN_NAME]
+              user: agent
+              description: Register the sandbox MCP gateway in ~/.gemini/config/mcp_config.json
+
+            # --- jarvis-engineer ----------------------------------------------
+            # The store now outlives the container, so a serve lock can survive an
+            # unclean stop. Every start is a fresh PID namespace, so any lock still on
+            # the volume at this point is by definition stale.
+            - command:
+                [
+                  "sh",
+                  "-c",
+                  "rm -f /var/lib/ai-memory/.serve.lock /var/lib/ai-memory/.serve.lock.holder",
+                ]
+              description: Clear a serve lock left behind by an unclean shutdown
+
+            - command: ["ai-memory", "init"]
+              env: [AI_MEMORY_DATA_DIR, AI_MEMORY_AUTH_TOKEN]
+              description: Ensure the data directory layout exists
+
+            # Must be backgrounded: startup steps run sequentially to completion, so a
+            # foreground server would block sandbox startup forever.
+            - command:
+                [
+                  "ai-memory",
+                  "serve",
+                  "--transport",
+                  "http",
+                  "--bind",
+                  "127.0.0.1:49374",
+                ]
+              background: true
+              env: [AI_MEMORY_DATA_DIR, AI_MEMORY_AUTH_TOKEN]
+              description: Run the ai-memory MCP server on loopback
+
+            # `background: true` means the agent could launch while the server is
+            # still binding. `sbx create` returns only after the startup steps ran, so
+            # on create this poll gates the agent on readiness; on a later start, sbx
+            # may attach while steps still run (unverified), and the agent's MCP client
+            # retries. A persistent store may have a bearer token file; use it when
+            # present. Bounded and always exits 0: a server that never comes up must
+            # degrade to "memory unavailable", not "sandbox will not start".
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  request() {
+                    auth_token="$AI_MEMORY_AUTH_TOKEN"
+                    if [ -z "$auth_token" ] && [ -s "$AI_MEMORY_DATA_DIR/auth-tokens/default" ]; then
+                      auth_token=$(cat "$AI_MEMORY_DATA_DIR/auth-tokens/default")
+                    fi
+                    if [ -n "$auth_token" ]; then
+                      curl -fsS -o /dev/null -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -H "Authorization: Bearer $auth_token" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"startup","version":"0"}}}' http://127.0.0.1:49374/mcp
+                    else
+                      curl -fsS -o /dev/null -X POST -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"startup","version":"0"}}}' http://127.0.0.1:49374/mcp
+                    fi
+                  }
+                  for i in $(seq 1 30); do
+                    request && exit 0
+                    sleep 1
+                  done
+                  echo 'ai-memory: server not ready after 30s; continuing without memory' >&2
+                  exit 0
+              env: [AI_MEMORY_DATA_DIR, AI_MEMORY_AUTH_TOKEN]
+              description: Wait for the ai-memory server to accept MCP requests
+
+            # --- private Go modules -------------------------------------------
+            # Only when the sandbox was created with GOPRIVATE and GOPRIVATE_GIT_TOKEN
+            # (sbx create --env-file .env). The helper reads the token from the
+            # environment each time git asks, so no token value is ever written into
+            # ~/.gitconfig. Always exits 0: a non-zero startup step silently aborts
+            # every later step.
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  if [ -n "$GOPRIVATE" ] && [ -n "$GOPRIVATE_GIT_TOKEN" ]; then
+                    git config --global credential.https://github.com.helper \
+                      '!f() { echo username=x-access-token; echo "password=$GOPRIVATE_GIT_TOKEN"; }; f' \
+                      || echo "go: could not register the git credential helper" >&2
+                  fi
+                  exit 0
+              env: [GOPRIVATE, GOPRIVATE_GIT_TOKEN]
+              description: Let git read private Go modules with a token from the environment
+
+    # --- from sbx/antigravity-kit ---------------------------------------------
+    - type: com.docker.sandbox/agent-context@1
+      config:
+        filename: AGENTS.md
