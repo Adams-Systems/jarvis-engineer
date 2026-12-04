@@ -2,7 +2,7 @@
 #
 # Install the third-party skills listed in a config file, for one agent.
 #
-# Usage: install-agent-skills <claude-code|codex> [config.json]
+# Usage: install-agent-skills <claude-code|codex|antigravity> [config.json]
 #
 # The config is JSON so it can be edited without touching the Dockerfile:
 #
@@ -20,7 +20,8 @@
 #
 # Run at image build time as the agent user, with HOME set: the CLI installs
 # into the user's directory (~/.claude/skills for claude-code, ~/.agents/skills
-# for codex), and installing as root would leave them unreadable to uid 1000.
+# for codex, ~/.gemini/config/skills for antigravity), and installing as root
+# would leave them unreadable to uid 1000.
 # --copy writes real files instead of symlinks into a shared directory.
 
 set -eu
@@ -31,8 +32,9 @@ CONFIG="${2:-/usr/local/share/jarvis-engineer/config.json}"
 case "$AGENT" in
 claude-code) DIR="$HOME/.claude/skills" ;;
 codex) DIR="$HOME/.agents/skills" ;;
+antigravity) DIR="$HOME/.gemini/config/skills" ;;
 *)
-	echo "usage: install-agent-skills <claude-code|codex> [config.json]" >&2
+	echo "usage: install-agent-skills <claude-code|codex|antigravity> [config.json]" >&2
 	exit 2
 	;;
 esac
