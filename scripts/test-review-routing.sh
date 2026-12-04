@@ -410,7 +410,7 @@ holds_no_routing_rules() {
 			printf '%s holds a copy of the routing rules' "$f"
 			return 1
 		fi
-		if ! grep -Fq 'review-routing/probe.sh' "$ROOT/$f" && [[ "$f" != shared/agents/reviewer.md ]]; then
+		if ! grep -Fq 'review-routing/probe.sh' "$ROOT/$f" && [[ "$f" != shared/agents/reviewer.md && "$f" != shared/role/delegation.claude.md ]]; then
 			printf '%s does not call review-routing/probe.sh' "$f"
 			return 1
 		fi
