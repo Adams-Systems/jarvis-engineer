@@ -46,7 +46,8 @@ const PROBE_COMMAND = 'bash "$HOME/.claude/skills/review-routing/probe.sh"'
 
 const PROBE_SCHEMA = {
     type: 'object',
-    required: ['exitCode', 'base', 'route', 'reviewers', 'reasons', 'notices', 'files', 'error'],
+    additionalProperties: false,
+    required: ['exitCode', 'base', 'route', 'reviewers', 'reasons', 'notices', 'files', 'containerPaths', 'error'],
     properties: {
         exitCode: {type: 'integer', description: 'the exit status of the command'},
         base: {type: 'string', description: 'the text after "BASE ", verbatim; empty when there is none'},
@@ -59,14 +60,18 @@ const PROBE_SCHEMA = {
         reasons: {type: 'array', items: {type: 'string'}, description: 'the text after each "REASON ", verbatim'},
         notices: {type: 'array', items: {type: 'string'}, description: 'the text after each "NOTICE ", verbatim'},
         files: {type: 'array', items: {type: 'string'}, description: 'the text after each "FILE ", verbatim'},
+        containerPaths: {type: 'array', items: {type: 'string'}, description: 'the text after each "CONTAINER ", verbatim'},
         error: {type: 'string', description: 'the text after "ERROR ", verbatim; empty when there is none'},
     },
 }
+
+const MAX_PROMPT_FILES = 100
 
 const SEVERITY_RANK = {CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3}
 
 const REVIEW_SCHEMA = {
     type: 'object',
+    additionalProperties: false,
     required: ['approved', 'verdict', 'findings'],
     properties: {
         approved: {type: 'boolean'},
@@ -78,11 +83,12 @@ const REVIEW_SCHEMA = {
             type: 'array',
             items: {
                 type: 'object',
+                additionalProperties: false,
                 required: ['severity', 'file', 'category', 'issue', 'impact', 'fix'],
                 properties: {
                     severity: {type: 'string', enum: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']},
                     file: {type: 'string'},
-                    line: {type: 'integer', description: 'First line of the affected range, if known.'},
+                    line: {type: 'integer', minimum: 1, description: 'First line of the affected range, if known.'},
                     category: {type: 'string', description: 'Defect class, e.g. sql-injection, missing-index, error-handling.'},
                     issue: {type: 'string', description: 'What is wrong.'},
                     impact: {type: 'string', description: 'What can go wrong and the credible trigger.'},
@@ -140,24 +146,29 @@ function probeBase(probe) {
     return PROBE_BASE_SHAPE.test(base) ? base : null
 }
 
+function positiveLine(line) {
+    return typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : null
+}
+
 // Findings from one reviewer are never merged with each other. Across
 // reviewers, findings merge on file + start line + defect class; without a
 // line, the normalized issue text must match too. The wording of the reviewer
 // first in owner order (security, database, code) is kept, at the highest
 // severity given; the others ride along as alsoReportedBy. `results` arrive in
-// owner order. Same merge as implement-review-loop.js: change both together.
+// owner order. Same merge as jarvis-coder.js: change both together.
 function mergeFindings(results) {
     const merged = []
     for (const {key, review} of results) {
         if (!review) continue
         for (const f of review.findings || []) {
+            const line = positiveLine(f.line)
             const dedupeKey =
-                f.line == null
+                line == null
                     ? `${normalizePath(f.file)}::-::${normalizeText(f.category)}::${normalizeText(f.issue)}`
-                    : `${normalizePath(f.file)}::${f.line}::${normalizeText(f.category)}`
+                    : `${normalizePath(f.file)}::${line}::${normalizeText(f.category)}`
             const kept = merged.find(m => m.dedupeKey === dedupeKey && !m.reviewers.includes(key))
             if (!kept) {
-                merged.push({dedupeKey, reviewers: [key], finding: {...f, reviewer: key, alsoReportedBy: []}})
+                merged.push({dedupeKey, reviewers: [key], finding: {...f, line: line == null ? undefined : line, reviewer: key, alsoReportedBy: []}})
                 continue
             }
             kept.reviewers.push(key)
@@ -179,9 +190,10 @@ function mergeFindings(results) {
 function renderFinding(f) {
     const label = [f.reviewer, ...(f.alsoReportedBy || []).map(o => o.reviewer)]
     const reviewers = label.length > 1 ? `${label[0]}; also: ${label.slice(1).join(', ')}` : label[0]
+    const line = positiveLine(f.line)
     return [
         `Severity: ${f.severity} (${reviewers})`,
-        `Location: ${f.line == null ? f.file : `${f.file}:${f.line}`}`,
+        `Location: ${line == null ? f.file : `${f.file}:${line}`}`,
         `Problem: ${f.issue}`,
         `Impact: ${f.impact}`,
         `Recommendation: ${f.fix}`,
@@ -219,9 +231,10 @@ Do not interpret, edit or extend it.
 ${probeCommand}
 \`\`\`
 
-exitCode is the command's exit status. Transcribe its records: base is the text after "BASE ", route the text after "ROUTE ", reviewers the words after "REVIEWERS " (none for "none"), reasons, notices and files the texts after each "REASON ", "NOTICE " and "FILE " line, error the text after "ERROR ".`,
+exitCode is the command's exit status. Transcribe its records: base is the text after "BASE ", route the text after "ROUTE ", reviewers the words after "REVIEWERS " (none for "none"), reasons, notices, files and containerPaths the texts after each "REASON ", "NOTICE ", "FILE " and "CONTAINER " line, error the text after "ERROR ".`,
         {
             agentType: 'general-purpose',
+            model: 'haiku',
             label: 'probe',
             phase: 'Probe',
             schema: PROBE_SCHEMA,
@@ -239,6 +252,9 @@ if (probe && (probe.exitCode === 2 || probe.exitCode === 3)) {
 
 const notices = []
 // Any other non-zero exit proves nothing about the change.
+if (probe && probe.exitCode !== 0) {
+    log(`probe exited ${probe.exitCode}; falling back to all reviewers`)
+}
 const usable = Boolean(probe) && probe.exitCode === 0
 let selected = usable ? selectedReviewers(probe) : null
 const trustedBase = usable ? probeBase(probe) : null
@@ -247,58 +263,88 @@ const skipRoute = usable ? verifiedSkipRoute(probe) : null
 if (skipRoute) {
     log(`${skipRoute}: no reviewer run`)
     return outcome(skipRoute, {
-        base: probe.base,
+        base: trustedBase || '',
         route: skipRoute,
         reasons: probe.reasons || [],
         notices: (probe.notices || []).includes('base-head') ? ['base is HEAD: committed changes are not reviewed'] : [],
     })
 }
+if (usable && (probe.route === 'docs-only' || probe.route === 'no-changes')) {
+    log(`probe reported ${probe.route} but file list contradicted it; falling back to all reviewers`)
+}
 
 let base = ''
 let reasons = []
+let containerPaths = []
+let databaseReason = ''
 if (selected && trustedBase) {
     base = trustedBase
     reasons = probe.reasons || []
     if ((probe.notices || []).includes('base-head')) {
         notices.push('base is HEAD: no merge-base or upstream found, so committed changes are not reviewed')
+        log('base: HEAD (no merge-base or upstream found; committed changes not reviewed)')
     }
+    const databaseLine = reasons.find(reason => reason.startsWith('database:')) || ''
+    databaseReason = selected.includes('database') ? databaseLine.replace(/^database:\s*/, '') : ''
+    // CONTAINER records are a flag for the security reviewer; only paths git also listed as changed are kept.
+    const changed = new Set((probe.files || []).map(normalizePath))
+    containerPaths = (probe.containerPaths || []).map(normalizePath).filter(p => changed.has(p))
 } else {
     // Without a usable probe answer neither docs-only nor "no SQL" can be shown.
     selected = Object.keys(REVIEWERS)
     notices.push('probe returned no usable result; every reviewer ran')
+    log('probe returned no usable result; running all reviewers')
 }
 
 const runLine = selected.map(key => REVIEWERS[key].agentType).join(', ')
+log(
+    `reviewers: ${runLine}. database: ${
+        databaseReason || (selected.includes('database') ? 'fallback (all reviewers)' : 'no SQL path or content match, skipped')
+    }. container surface: ${containerPaths.join(', ') || 'none'}`,
+)
+
 const baseBlock = base
     ? `Review \`git diff ${base}\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
-    : `Run \`${probeCommand}\`, take the text after its "BASE " record as the base, then review \`git diff <base>\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
-const taskBlock = input.task ? `TASK:\n        ${input.task}\n\n        ` : ''
-const filesBlock = usable && probe.files && probe.files.length ? `FILES:\n        ${probe.files.join(', ')}\n\n        ` : ''
+    : `Run \`${probeCommand}\`, take the text after its "BASE " record as the base (or fall back to \`HEAD\` if the probe fails), then review \`git diff <base>\` plus untracked files (\`git ls-files --others --exclude-standard\`).`
+
+const taskBlock = input.task ? `TASK:\n<task>\n${input.task}\n</task>` : ''
+
+let filesBlock = ''
+if (usable && probe.files && probe.files.length) {
+    const shown = probe.files.slice(0, MAX_PROMPT_FILES)
+    const omitted = probe.files.length - shown.length
+    if (omitted > 0) {
+        log(`FILES list capped at ${MAX_PROMPT_FILES}; ${omitted} file(s) omitted from prompt`)
+    }
+    const fileLines = omitted > 0 ? [...shown, `... (${omitted} more file(s) omitted; inspect git diff for the full list)`] : shown
+    filesBlock = `FILES:\n\`\`\`\n${fileLines.join('\n')}\n\`\`\``
+}
 
 phase('Review')
 
 const results = await parallel(
-    selected.map(key => () =>
-        agent(
-            `
-        Review the change within your scope. Approve only if you would merge it as-is.
-
-        ${taskBlock}BASE:
-        ${baseBlock}
-
-        ${filesBlock}Reviewers in this run: ${runLine}
-
-        Inspect the actual diff/files.
-        `,
-            {
-                agentType: REVIEWERS[key].agentType,
-                label: `${key}-reviewer`,
-                phase: 'Review',
-                schema: REVIEW_SCHEMA,
-                effort: 'high',
-            },
-        ),
-    ),
+    selected.map(key => () => {
+        const containerBlock =
+            key === 'security' && containerPaths.length ? `Container surface:\n\`\`\`\n${containerPaths.join('\n')}\n\`\`\`` : ''
+        const prompt = [
+            'Review the change within your scope. Approve only if you would merge it as-is.',
+            taskBlock,
+            `BASE:\n${baseBlock}`,
+            filesBlock,
+            containerBlock,
+            `Reviewers in this run: ${runLine}`,
+            'Inspect the actual diff/files.',
+        ]
+            .filter(Boolean)
+            .join('\n\n')
+        return agent(prompt, {
+            agentType: REVIEWERS[key].agentType,
+            label: `${key}-reviewer`,
+            phase: 'Review',
+            schema: REVIEW_SCHEMA,
+            effort: 'high',
+        })
+    }),
 )
 
 // parallel() resolves a dead or skipped agent to null. That is never an
