@@ -403,7 +403,7 @@ for (const row of untrustedBases) {
         }
     })
     test(`loop base: ${row.name} -> all three reviewers run with the fallback base block`, async () => {
-        const run = await execute('implement-review-loop', {
+        const run = await execute('jarvis-coder', {
             args: 'a task',
             probe: probeResult({base: row.base}),
             coder: CODER,
@@ -630,9 +630,9 @@ test('logs: records routing selection and unexpected probe exit codes', async ()
     assert.ok(errRun.logs.some(l => /running all reviewers/.test(l)))
 })
 
-// Case M: the merge shared with implement-review-loop must agree.
+// Case M: the merge shared with jarvis-coder must agree.
 
-test('merge: jarvis-review and implement-review-loop merge the same findings the same way', async () => {
+test('merge: jarvis-review and jarvis-coder merge the same findings the same way', async () => {
     const reviewerOutputs = {
         [AGENT.security]: rejects(
             finding({severity: 'MEDIUM', file: 'a.go', line: 10, category: 'sql-injection', issue: 'security wording'}),
@@ -649,16 +649,16 @@ test('merge: jarvis-review and implement-review-loop merge the same findings the
     }
     const probe = probeResult({reviewers: ['security', 'code', 'database']})
     const review = await execute('jarvis-review', {args: undefined, probe, reviews: reviewerOutputs})
-    const loop = await execute('implement-review-loop', {args: 'a task', probe, coder: CODER, reviews: reviewerOutputs})
+    const loop = await execute('jarvis-coder', {args: 'a task', probe, coder: CODER, reviews: reviewerOutputs})
     assert.ok(loop.result.history.length > 0 && loop.result.history[0].findings, 'the loop reviewed round 1')
     assert.deepStrictEqual(summarize(review.result.findings), summarize(loop.result.history[0].findings))
     assert.ok(review.result.findings.length >= 5)
 })
 
-// implement-review-loop: routing through the probe
+// jarvis-coder: routing through the probe
 
 test('loop: docs-only from the probe ends the loop with no reviewer', async () => {
-    const run = await execute('implement-review-loop', {
+    const run = await execute('jarvis-coder', {
         args: 'a task',
         probe: probeResult(DOCS_ONLY_PROBE),
         coder: CODER,
@@ -670,7 +670,7 @@ test('loop: docs-only from the probe ends the loop with no reviewer', async () =
 
 for (const row of forgedSkipTable) {
     test(`loop: ${row.name} -> every reviewer runs`, async () => {
-        const run = await execute('implement-review-loop', {
+        const run = await execute('jarvis-coder', {
             args: 'a task',
             probe: probeResult(row.probe),
             coder: CODER,
@@ -682,7 +682,7 @@ for (const row of forgedSkipTable) {
 }
 
 test('loop: no changes after the coder round is a failure, not an approval', async () => {
-    const run = await execute('implement-review-loop', {
+    const run = await execute('jarvis-coder', {
         args: 'a task',
         probe: probeResult(NO_CHANGES_PROBE),
         coder: CODER,
@@ -694,7 +694,7 @@ test('loop: no changes after the coder round is a failure, not an approval', asy
 })
 
 test('loop: the probe selects the reviewers; database only when it says so', async () => {
-    const run = await execute('implement-review-loop', {
+    const run = await execute('jarvis-coder', {
         args: 'a task',
         probe: probeResult({reviewers: ['security', 'code']}),
         coder: CODER,
@@ -706,7 +706,7 @@ test('loop: the probe selects the reviewers; database only when it says so', asy
 
 for (const row of unusableProbes.filter(r => r.probe && !(r.probe instanceof Error) && r.probe.exitCode === 0)) {
     test(`loop: ${row.name} -> all three reviewers run`, async () => {
-        const run = await execute('implement-review-loop', {
+        const run = await execute('jarvis-coder', {
             args: 'a task',
             probe: row.probe,
             coder: CODER,
@@ -717,7 +717,7 @@ for (const row of unusableProbes.filter(r => r.probe && !(r.probe instanceof Err
 }
 
 test('loop: an unusable probe runs all three reviewers', async () => {
-    const run = await execute('implement-review-loop', {
+    const run = await execute('jarvis-coder', {
         args: 'a task',
         probe: probeResult({route: 'maybe'}),
         coder: CODER,
