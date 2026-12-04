@@ -28,7 +28,7 @@ set -u
 # Claude, Codex and Jarvis) match too, but they grant tools and models, so they
 # are reviewed.
 DOCS_PATH='^docs/|\.md$'
-INSTRUCTION_PATH='(^|/)(\.claude|\.codex|\.agents|\.jarvis|shared|agents|skills)/|(^|/)(CLAUDE|AGENTS|ROLE|SKILL)\.md$'
+INSTRUCTION_PATH='(^|/)(\.claude|\.codex|\.agents|\.gemini|\.jarvis|shared|agents|skills)/|(^|/)(CLAUDE|AGENTS|GEMINI|ROLE|SKILL)\.md$'
 SQL_PATH='\.sql$|(^|/)(migrations?|schema|db|database|sql|queries)(/|$)'
 SQL_CONTENT='(select .* from|insert into|update .* set|delete from|create (table|index)|alter table|drop (table|index)|database/sql|sqlx|gorm|pgx|sqlc|QueryContext|ExecContext|BeginTx|\.(Query|QueryRow|Exec|Prepare)(Context)?\(|^[+-][[:space:]]*(select|update|insert|where|join)[[:space:]])'
 CONTAINER_PATH='(^|/)(Dockerfile[^/]*|[^/]+\.dockerfile|\.dockerignore|(docker-)?compose[^/]*\.ya?ml)$|(^|/)agent/[^/]+/[^/]+\.ya?ml$'

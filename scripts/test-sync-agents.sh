@@ -2,7 +2,8 @@
 #
 # Acceptance tests for scripts/sync-agents.sh, the generator that turns the
 # hand-edited shared/ tree into the committed kit content under
-# agent/claude/files/home (Claude) and agent/codex/files/home (Codex).
+# agent/claude/files/home (Claude), agent/codex/files/home (Codex) and
+# agent/antigravity/files/home (Antigravity).
 #
 # Every case builds its own fixture (a shared/ tree plus a kit with hand-owned
 # files) in a fresh temp directory, runs the generator against it with --root,
@@ -15,7 +16,7 @@
 #
 # Usage: scripts/test-sync-agents.sh [filter]
 #   filter: run only the cases whose name contains this substring
-#           (group names: emit, codex, reject, sync, check, determinism)
+#           (group names: emit, codex, antigravity, reject, sync, check, determinism)
 
 set -uo pipefail
 
@@ -33,6 +34,7 @@ case_seq=0
 
 KIT_HOME=agent/claude/files/home
 CODEX_HOME=agent/codex/files/home
+ANTIGRAVITY_HOME=agent/antigravity/files/home
 
 # Fixture sources, as printf %b strings. Two of them deliberately end without
 # a newline: real sources do (ROLE.md, planner.md, two rules, two skills), and
@@ -40,7 +42,8 @@ CODEX_HOME=agent/codex/files/home
 SRC_ROLE='# Role\n\nCore text.\n'
 SRC_DELEGATION='## Delegation mechanics (Claude Code)\n\nThe sub-agents are defined in `.claude/agents`.\n'
 SRC_DELEGATION_CODEX='## Delegation mechanics (Codex)\n\nThe sub-agents are in `~/.codex/agents`.\n'
-SRC_ALPHA='---\nname: jarvis-alpha\ndescription: Alpha agent \xe2\x80\x94 does a, b: c.\nclaude.model: sonnet\ncodex.model_reasoning_effort: high\n---\n\n# Alpha\n\nBody.\n'
+SRC_DELEGATION_ANTIGRAVITY='## Delegation mechanics (Antigravity)\n\nThe sub-agents are in `~/.gemini/config/agents`.\n'
+SRC_ALPHA='---\nname: jarvis-alpha\ndescription: Alpha agent \xe2\x80\x94 does a, b: c.\nclaude.model: sonnet\ncodex.model_reasoning_effort: high\nantigravity.tools: [read_file, run_command]\n---\n\n# Alpha\n\nBody.\n'
 SRC_BETA='---\nname: jarvis-beta\ndescription: Beta agent.\nrules: [plain]\nclaude.skills: ["a:b"]\n---\n\n# Beta\n\nBody without a trailing newline.'
 # A Claude-only agent (targets: claude); put by the cases that need it, so the
 # shared fixture keeps exercising agents that reach both kits.
@@ -56,6 +59,7 @@ HAND_ROLE_LABEL='ENGINEER\n'
 HAND_SETTINGS='{"model": "opus"}\n'
 HAND_WORKFLOW='export default {};\n'
 HAND_CODEX_SPEC='name: fixture-codex\n'
+HAND_ANTIGRAVITY_SPEC='name: fixture-antigravity\n'
 
 # marker_text <source description> -- the generated-file marker, no newline.
 marker_text() {
@@ -82,6 +86,7 @@ make_fixture() {
 	put "$fx/shared/role/ROLE.md" "$SRC_ROLE"
 	put "$fx/shared/role/delegation.claude.md" "$SRC_DELEGATION"
 	put "$fx/shared/role/delegation.codex.md" "$SRC_DELEGATION_CODEX"
+	put "$fx/shared/role/delegation.antigravity.md" "$SRC_DELEGATION_ANTIGRAVITY"
 	put "$fx/shared/agents/alpha.md" "$SRC_ALPHA"
 	put "$fx/shared/agents/beta.md" "$SRC_BETA"
 	put "$fx/shared/rules/plain.md" "$SRC_RULE_PLAIN"
@@ -94,6 +99,8 @@ make_fixture() {
 	put "$fx/$KIT_HOME/.claude/workflows/x.js" "$HAND_WORKFLOW"
 	put "$fx/agent/codex/spec.yaml" "$HAND_CODEX_SPEC"
 	put "$fx/$CODEX_HOME/.jarvis-role" "$HAND_ROLE_LABEL"
+	put "$fx/agent/antigravity/spec.yaml" "$HAND_ANTIGRAVITY_SPEC"
+	put "$fx/$ANTIGRAVITY_HOME/.jarvis-role" "$HAND_ROLE_LABEL"
 }
 
 # gen <fixture> [args...] -- run the generator; sets $out (stdout+stderr), $rc.
@@ -111,10 +118,11 @@ tree_sum() {
 	done)
 }
 
-# kits_sum <fixture> -- tree_sum of both kits.
+# kits_sum <fixture> -- tree_sum of all kits.
 kits_sum() {
 	tree_sum "$1/agent/claude"
 	tree_sum "$1/agent/codex"
+	tree_sum "$1/agent/antigravity"
 }
 
 # ---- assertion helpers: return 0 on success, print the reason otherwise ----
@@ -201,6 +209,13 @@ generates_codex() {
 	expect_bytes "$1/$CODEX_HOME/$2" "$3"
 }
 
+# generates_antigravity <fixture> <antigravity-kit-home-relative path> <printf-%b expected content>
+generates_antigravity() {
+	gen "$1"
+	expect_rc 0 || return 1
+	expect_bytes "$1/$ANTIGRAVITY_HOME/$2" "$3"
+}
+
 # emits_codex_agent <fixture> <shared-relative agent> <printf-%b source> <toml file> <printf-%b expected>
 emits_codex_agent() {
 	put "$1/shared/$2" "$3"
@@ -213,11 +228,26 @@ emits_claude_agent() {
 	generates "$1" ".claude/agents/$4" "$5"
 }
 
+# emits_antigravity_agent <fixture> <shared-relative agent> <printf-%b source> <agent file> <printf-%b expected>
+emits_antigravity_agent() {
+	put "$1/shared/$2" "$3"
+	generates_antigravity "$1" ".gemini/config/agents/$4" "$5"
+}
+
 copies_skill_tree_to_codex() {
 	gen "$1"
 	expect_rc 0 || return 1
 	if ! diff -r "$1/shared/skills/demo" "$1/$CODEX_HOME/.agents/skills/demo" >/dev/null 2>&1; then
 		printf 'skill tree differs: %s' "$(diff -r "$1/shared/skills/demo" "$1/$CODEX_HOME/.agents/skills/demo" 2>&1)"
+		return 1
+	fi
+}
+
+copies_skill_tree_to_antigravity() {
+	gen "$1"
+	expect_rc 0 || return 1
+	if ! diff -r "$1/shared/skills/demo" "$1/$ANTIGRAVITY_HOME/.gemini/config/skills/demo" >/dev/null 2>&1; then
+		printf 'skill tree differs: %s' "$(diff -r "$1/shared/skills/demo" "$1/$ANTIGRAVITY_HOME/.gemini/config/skills/demo" 2>&1)"
 		return 1
 	fi
 }
@@ -248,7 +278,9 @@ keeps_skill_script_executable() {
 	gen "$1"
 	expect_rc 0 || return 1
 	local f
-	for f in "$1/$KIT_HOME/.claude/skills/demo/run.sh" "$1/$CODEX_HOME/.agents/skills/demo/run.sh"; do
+	for f in "$1/$KIT_HOME/.claude/skills/demo/run.sh" \
+		"$1/$CODEX_HOME/.agents/skills/demo/run.sh" \
+		"$1/$ANTIGRAVITY_HOME/.gemini/config/skills/demo/run.sh"; do
 		if [[ ! -x "$f" ]]; then
 			printf '%s lost its exec bit' "${f#"$1"/}"
 			return 1
@@ -277,6 +309,53 @@ claude_only_agent_has_no_codex_toml() {
 		printf 'a targets: claude agent produced a Codex TOML'
 		return 1
 	fi
+	if [[ -e "$1/$ANTIGRAVITY_HOME/.gemini/config/agents/gamma.md" ]]; then
+		printf 'a targets: claude agent produced an Antigravity agent file'
+		return 1
+	fi
+}
+
+targets_claude_antigravity_filtering() {
+	put "$1/shared/agents/gamma.md" '---\nname: jarvis-gamma\ndescription: Gamma agent.\ntargets: claude, antigravity\nclaude.disallowedTools: Write, Edit\nantigravity.tools: [read_file, run_command]\n---\n\n# Gamma\n\nBody.\n'
+	gen "$1"
+	expect_rc 0 || return 1
+	if [[ ! -f "$1/$KIT_HOME/.claude/agents/gamma.md" ]]; then
+		printf 'missing Claude agent file for targets: claude, antigravity'
+		return 1
+	fi
+	if [[ ! -f "$1/$ANTIGRAVITY_HOME/.gemini/config/agents/gamma.md" ]]; then
+		printf 'missing Antigravity agent file for targets: claude, antigravity'
+		return 1
+	fi
+	if [[ -e "$1/$CODEX_HOME/.codex/agents/jarvis-gamma.toml" ]]; then
+		printf 'targets: claude, antigravity produced a Codex TOML'
+		return 1
+	fi
+}
+
+targets_codex_only_filtering() {
+	put "$1/shared/agents/gamma.md" '---\nname: jarvis-gamma\ndescription: Gamma agent.\ntargets: codex\n---\n\n# Gamma\n\nBody.\n'
+	gen "$1"
+	expect_rc 0 || return 1
+	if [[ ! -f "$1/$CODEX_HOME/.codex/agents/jarvis-gamma.toml" ]]; then
+		printf 'missing Codex TOML for targets: codex'
+		return 1
+	fi
+	if [[ -e "$1/$KIT_HOME/.claude/agents/gamma.md" ]]; then
+		printf 'targets: codex produced a Claude agent file'
+		return 1
+	fi
+	if [[ -e "$1/$ANTIGRAVITY_HOME/.gemini/config/agents/gamma.md" ]]; then
+		printf 'targets: codex produced an Antigravity agent file'
+		return 1
+	fi
+}
+
+antigravity_rule_cap_exceeded() {
+	put "$1/shared/rules/huge.md" "# $(head -c 24100 /dev/zero | tr '\0' x)\n\nBody.\n"
+	gen "$1"
+	expect_rc 2 || return 1
+	expect_output_names "shared/rules"
 }
 
 claude_only_agent_leaves_codex_unchanged() {
@@ -350,7 +429,8 @@ removed_source_removes_output() {
 	expect_rc 0 || return 1
 	local f
 	for f in $KIT_HOME/.claude/agents/beta.md $KIT_HOME/.claude/rules/scoped.md \
-		$CODEX_HOME/.codex/agents/jarvis-beta.toml $CODEX_HOME/.jarvis/rules/scoped.md; do
+		$CODEX_HOME/.codex/agents/jarvis-beta.toml $CODEX_HOME/.jarvis/rules/scoped.md \
+		$ANTIGRAVITY_HOME/.gemini/config/agents/beta.md $ANTIGRAVITY_HOME/.jarvis/rules/scoped.md; do
 		if [[ -e "$1/$f" ]]; then
 			printf '%s survived the removal of its source' "$f"
 			return 1
@@ -379,7 +459,9 @@ hand_owned_untouched() {
 		expect_bytes "$1/$KIT_HOME/.claude/settings.json" "$HAND_SETTINGS" &&
 		expect_bytes "$1/$KIT_HOME/.claude/workflows/x.js" "$HAND_WORKFLOW" &&
 		expect_bytes "$1/agent/codex/spec.yaml" "$HAND_CODEX_SPEC" &&
-		expect_bytes "$1/$CODEX_HOME/.jarvis-role" "$HAND_ROLE_LABEL"
+		expect_bytes "$1/$CODEX_HOME/.jarvis-role" "$HAND_ROLE_LABEL" &&
+		expect_bytes "$1/agent/antigravity/spec.yaml" "$HAND_ANTIGRAVITY_SPEC" &&
+		expect_bytes "$1/$ANTIGRAVITY_HOME/.jarvis-role" "$HAND_ROLE_LABEL"
 }
 
 check_passes_when_fresh() {
@@ -397,6 +479,11 @@ check_detects() {
 # check_detects_codex <fixture> <edit> <codex-kit-home-relative path>
 check_detects_codex() {
 	check_detects_in "$1" "$CODEX_HOME" "$2" "$3"
+}
+
+# check_detects_antigravity <fixture> <edit> <antigravity-kit-home-relative path>
+check_detects_antigravity() {
+	check_detects_in "$1" "$ANTIGRAVITY_HOME" "$2" "$3"
 }
 
 # check_detects_in <fixture> <kit home> <edit: append|extra|symlink|remove> <path under it>
@@ -424,6 +511,8 @@ check_ignores_hand_owned() {
 	put "$1/$KIT_HOME/.claude/workflows/new.js" 'new\n'
 	printf 'edited\n' >>"$1/agent/codex/spec.yaml"
 	printf 'edited\n' >>"$1/$CODEX_HOME/.jarvis-role"
+	printf 'edited\n' >>"$1/agent/antigravity/spec.yaml"
+	printf 'edited\n' >>"$1/$ANTIGRAVITY_HOME/.jarvis-role"
 	gen "$1" --check
 	expect_rc 0
 }
@@ -537,6 +626,31 @@ run_case "codex: a targets: claude agent gets a Claude file and no Codex TOML" \
 run_case "codex: a targets: claude agent leaves the Codex kit byte-identical" \
 	claude_only_agent_leaves_codex_unchanged
 
+run_case "antigravity: builds engineer.md with frontmatter, marker, role core, delegation.antigravity.md and rules index" \
+	generates_antigravity .gemini/config/agents/engineer.md \
+	"---\nname: jarvis-engineer\ndescription: Senior Software Engineer responsible for orchestrating agents according to the role and responsibilities of an engineer.\ntools: [read_file, edit_file, write_file, run_command, manage_task, search_web, invoke_subagent, define_subagent, manage_subagents, send_message, ask_question, update_steps, run_workflow]\n---\n$(marker_text 'role/ROLE.md + shared/role/delegation.antigravity.md + rules index')\n${SRC_ROLE}\n${SRC_DELEGATION_ANTIGRAVITY}\n"'## Rules index\n\n- `plain`: Plain (`/home/agent/.jarvis/rules/plain.md`)\n- `scoped`: Scoped (`/home/agent/.jarvis/rules/scoped.md`)\n'
+run_case "antigravity: writes an agent with antigravity.tools mapped to tools: and drops claude.*/codex.*" \
+	generates_antigravity .gemini/config/agents/alpha.md \
+	"---\nname: jarvis-alpha\ndescription: Alpha agent \xe2\x80\x94 does a, b: c.\ntools: [read_file, run_command]\n---\n$(marker_text agents/alpha.md)\n\n# Alpha\n\nBody.\n"
+run_case "antigravity: inlines declared rules after the body and drops rules:/claude.* keys" \
+	generates_antigravity .gemini/config/agents/beta.md \
+	"---\nname: jarvis-beta\ndescription: Beta agent.\n---\n$(marker_text agents/beta.md)\n\n# Beta\n\nBody without a trailing newline.\n\n# Plain\n\nRule text.\n"
+run_case "antigravity: writes a rule with frontmatter as marker plus the body, no frontmatter" \
+	generates_antigravity .jarvis/rules/scoped.md \
+	"$(marker_text rules/scoped.md)"'\n\n# Scoped\n\nGo rule.'
+run_case "antigravity: writes a rule without frontmatter with the marker on line 1" \
+	generates_antigravity .jarvis/rules/plain.md \
+	"$(marker_text rules/plain.md)\n${SRC_RULE_PLAIN}"
+run_case "antigravity: writes jarvis-rules-index.md with model_decision frontmatter and all rules" \
+	generates_antigravity .gemini/config/rules/jarvis-rules-index.md \
+	"---\ntrigger: model_decision\ndescription: Index of full Jarvis engineering rules stored under /home/agent/.jarvis/rules/\n---\n$(marker_text 'rules/*.md')\nRead the applicable full rule file(s) from "'`/home/agent/.jarvis/rules/<name>.md` before editing or reviewing code.\n\n- `plain`: Plain (`/home/agent/.jarvis/rules/plain.md`)\n- `scoped`: Scoped (`/home/agent/.jarvis/rules/scoped.md`)\n'
+run_case "antigravity: copies skill directories to .gemini/config/skills byte for byte" \
+	copies_skill_tree_to_antigravity
+run_case "antigravity: targets: claude, antigravity emits to Claude and Antigravity, not Codex" \
+	targets_claude_antigravity_filtering
+run_case "antigravity: targets: codex emits only to Codex, not Claude or Antigravity" \
+	targets_codex_only_filtering
+
 run_case "reject: unknown frontmatter key" \
 	rejects agents/alpha.md '---\nname: jarvis-alpha\ndescription: d\ncolor: red\n---\n\nBody.\n'
 run_case "reject: indented (nested) frontmatter line in an agent" \
@@ -585,10 +699,24 @@ run_case "reject: quoted agent description (Codex would keep the quotes)" \
 	rejects agents/alpha.md "---\nname: jarvis-alpha\ndescription: 'Quoted.'\n---\n\nBody.\n"
 run_case "reject: two agents with the same name" \
 	rejects agents/beta.md '---\nname: jarvis-alpha\ndescription: d\n---\n\nBody.\n'
-run_case "reject: targets other than claude" \
-	rejects agents/gamma.md '---\nname: jarvis-gamma\ndescription: d\ntargets: codex\n---\n\nBody.\n'
-run_case "reject: targets with more than one target" \
+run_case "reject: unknown target in targets:" \
+	rejects agents/gamma.md '---\nname: jarvis-gamma\ndescription: d\ntargets: unknown\n---\n\nBody.\n'
+run_case "reject: targets with space-separated values" \
 	rejects agents/gamma.md '---\nname: jarvis-gamma\ndescription: d\ntargets: claude codex\n---\n\nBody.\n'
+run_case "reject: targets with empty item (trailing comma)" \
+	rejects agents/gamma.md '---\nname: jarvis-gamma\ndescription: d\ntargets: claude,\n---\n\nBody.\n'
+run_case "reject: targets with unknown second target" \
+	rejects agents/gamma.md '---\nname: jarvis-gamma\ndescription: d\ntargets: claude, nope\n---\n\nBody.\n'
+run_case "reject: antigravity.tools not a [a, b] list" \
+	rejects agents/alpha.md '---\nname: jarvis-alpha\ndescription: d\nantigravity.tools: read_file\n---\n\nBody.\n'
+run_case "reject: antigravity.tools empty list" \
+	rejects agents/alpha.md '---\nname: jarvis-alpha\ndescription: d\nantigravity.tools: []\n---\n\nBody.\n'
+run_case "reject: antigravity.tools with quoted item" \
+	rejects agents/alpha.md '---\nname: jarvis-alpha\ndescription: d\nantigravity.tools: ["read_file"]\n---\n\nBody.\n'
+run_case "reject: antigravity.tools with empty item" \
+	rejects agents/alpha.md '---\nname: jarvis-alpha\ndescription: d\nantigravity.tools: [read_file, ]\n---\n\nBody.\n'
+run_case "reject: antigravity.tools with uppercase name" \
+	rejects agents/alpha.md '---\nname: jarvis-alpha\ndescription: d\nantigravity.tools: [ReadFile]\n---\n\nBody.\n'
 run_case "reject: targets: claude agent named like an agent processed before it" \
 	rejects agents/gamma.md '---\nname: jarvis-alpha\ndescription: d\ntargets: claude\n---\n\nBody.\n'
 run_case "reject: agent named like a targets: claude agent processed before it" \
@@ -606,6 +734,10 @@ run_case "reject: rule without a level-1 heading" \
 	rejects rules/plain.md 'Rule text only.\n'
 run_case "reject: codex delegation fragment without a trailing newline" \
 	rejects role/delegation.codex.md '## Delegation\n\nText.'
+run_case "reject: antigravity delegation fragment without a trailing newline" \
+	rejects role/delegation.antigravity.md '## Delegation\n\nText.'
+run_case "reject: Antigravity rule file over the 24000-byte cap" \
+	antigravity_rule_cap_exceeded
 run_case "reject: Codex AGENTS.md over the byte budget" \
 	rejects role/ROLE.md "# Role\n\n$(head -c 17000 /dev/zero | tr '\0' x)\n"
 run_case "reject: unknown option is a usage error" \
@@ -644,6 +776,16 @@ run_case "check: fails and names an extra file in the Codex skills" \
 	check_detects_codex extra .agents/skills/extra.md
 run_case "check: fails and names a missing Codex rule" \
 	check_detects_codex remove .jarvis/rules/plain.md
+run_case "check: fails and names a hand-edited Antigravity engineer.md" \
+	check_detects_antigravity append .gemini/config/agents/engineer.md
+run_case "check: fails and names a hand-edited Antigravity sub-agent" \
+	check_detects_antigravity append .gemini/config/agents/alpha.md
+run_case "check: fails and names a hand-edited Antigravity rules index" \
+	check_detects_antigravity append .gemini/config/rules/jarvis-rules-index.md
+run_case "check: fails and names an extra file in Antigravity skills" \
+	check_detects_antigravity extra .gemini/config/skills/extra.md
+run_case "check: fails and names a missing Antigravity rule" \
+	check_detects_antigravity remove .jarvis/rules/plain.md
 run_case "check: passes on a fresh kit with a targets: claude agent" \
 	with_gamma check_passes_when_fresh
 run_case "check: fails and names a missing targets: claude agent file" \
