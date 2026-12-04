@@ -399,22 +399,33 @@ docs_only_gets_no_reviewer() {
 
 # holds_no_routing_rules: none of the consumers may carry the routing regexes
 # or the base fallback chain; they call probe.sh.
+_check_no_routing_rules() {
+	local f="$1"
+	if grep -Eq 'git merge-base|\\\.sql\$|migrations\?|DOCS_PATH|INSTRUCTION_PATH|SQL_PATH|routeByPath' "$ROOT/$f"; then
+		printf '%s holds a copy of the routing rules' "$f"
+		return 1
+	fi
+	if ! grep -Fq 'review-routing/probe.sh' "$ROOT/$f" && [[ "$f" != shared/agents/reviewer.md && "$f" != shared/role/delegation.claude.md ]]; then
+		printf '%s does not call review-routing/probe.sh' "$f"
+		return 1
+	fi
+}
+
 holds_no_routing_rules() {
 	local f
-	for f in shared/role/delegation.claude.md shared/role/delegation.antigravity.md shared/agents/reviewer.md \
-		agent/claude/files/home/.claude/workflows/jarvis-coder.js \
-		agent/claude/files/home/.claude/workflows/jarvis-review.js; do
+	for f in shared/role/delegation.claude.md shared/role/delegation.antigravity.md shared/agents/reviewer.md; do
 		if [[ ! -f "$ROOT/$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1
 		fi
-		if grep -Eq 'git merge-base|\\\.sql\$|migrations\?|DOCS_PATH|INSTRUCTION_PATH|SQL_PATH|routeByPath' "$ROOT/$f"; then
-			printf '%s holds a copy of the routing rules' "$f"
-			return 1
-		fi
-		if ! grep -Fq 'review-routing/probe.sh' "$ROOT/$f" && [[ "$f" != shared/agents/reviewer.md && "$f" != shared/role/delegation.claude.md ]]; then
-			printf '%s does not call review-routing/probe.sh' "$f"
-			return 1
+		_check_no_routing_rules "$f" || return 1
+	done
+	# Workflow files are supplied by the plugin and no longer bundled in git;
+	# check them when present locally.
+	for f in agent/claude/files/home/.claude/workflows/jarvis-coder-workflow.js \
+		agent/claude/files/home/.claude/workflows/jarvis-review-workflow.js; do
+		if [[ -f "$ROOT/$f" ]]; then
+			_check_no_routing_rules "$f" || return 1
 		fi
 	done
 }
