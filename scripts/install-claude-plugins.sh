@@ -60,6 +60,11 @@ PLUGINS="$(read_list plugins)"
 CLAUDE="$HOME/.local/bin/claude"
 [ -x "$CLAUDE" ] || CLAUDE="$(command -v claude)"
 
+# Prevent Claude Code from auto-refreshing `claude-plugins-official` from GCS
+# during install, which replaces the pinned `.git` checkout with a `.gcs-sha`
+# snapshot at `/latest`.
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
 # `claude-plugins-official` is bootstrapped by a running Claude Code session,
 # not by the plugin CLI, so in a fresh ~/.claude it is unknown and installs from
 # it fail with "not found in marketplace". Declaring it in `marketplaces` is

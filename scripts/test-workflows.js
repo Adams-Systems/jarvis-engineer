@@ -151,12 +151,12 @@ const test = (name, fn) => cases.push({name, fn})
 // meta
 
 test('meta: is the first statement, a literal, and its phases match the phase() calls', async () => {
-    const run = await execute('jarvis-review', {
+    const run = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: allApprove(),
     })
-    assert.strictEqual(run.meta.name, 'jarvis-review')
+    assert.strictEqual(run.meta.name, 'jarvis-review-workflow')
     assert.ok(run.meta.description && run.meta.whenToUse)
     const titles = run.meta.phases.map(p => p.title)
     assert.deepStrictEqual(titles, ['Probe', 'Review'])
@@ -173,7 +173,7 @@ const selectionTable = [
 ]
 for (const row of selectionTable) {
     test(`selection: ${row.name}`, async () => {
-        const run = await execute('jarvis-review', {args: undefined, probe: probeResult(row.probe), reviews: allApprove()})
+        const run = await execute('jarvis-review-workflow', {args: undefined, probe: probeResult(row.probe), reviews: allApprove()})
         assert.deepStrictEqual(agentTypes(run.reviewerCalls), row.want.map(key => AGENT[key]))
         assert.strictEqual(run.calls.length, 1 + row.want.length, 'probe plus the selected reviewers, nothing else')
     })
@@ -181,7 +181,7 @@ for (const row of selectionTable) {
 
 test('selection: docs-only and no-changes return their route as the status, with no report', async () => {
     for (const route of ['docs-only', 'no-changes']) {
-        const {result} = await execute('jarvis-review', {
+        const {result} = await execute('jarvis-review-workflow', {
             args: undefined,
             probe: probeResult(route === 'docs-only' ? DOCS_ONLY_PROBE : NO_CHANGES_PROBE),
             reviews: {},
@@ -194,7 +194,7 @@ test('selection: docs-only and no-changes return their route as the status, with
 
 for (const row of forgedSkipTable) {
     test(`selection: ${row.name} -> every reviewer runs, with a notice`, async () => {
-        const run = await execute('jarvis-review', {args: undefined, probe: probeResult(row.probe), reviews: allApprove()})
+        const run = await execute('jarvis-review-workflow', {args: undefined, probe: probeResult(row.probe), reviews: allApprove()})
         assert.deepStrictEqual(agentTypes(run.reviewerCalls).sort(), Object.values(AGENT).sort())
         assert.notStrictEqual(run.result.status, 'docs-only')
         assert.notStrictEqual(run.result.status, 'no-changes')
@@ -205,7 +205,7 @@ for (const row of forgedSkipTable) {
 // merge
 
 test('merge: security and code on the same file, line and category keep security wording at the highest severity', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {
@@ -226,7 +226,7 @@ test('merge: security and code on the same file, line and category keep security
 })
 
 test('merge: findings are ordered by severity, then security, database, code', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({reviewers: ['security', 'code', 'database']}),
         reviews: {
@@ -245,7 +245,7 @@ test('merge: findings are ordered by severity, then security, database, code', a
 })
 
 test('merge: findings of one reviewer never merge with each other', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {
@@ -257,7 +257,7 @@ test('merge: findings of one reviewer never merge with each other', async () => 
 })
 
 test('merge: every finding is labelled with its reviewer', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {
@@ -277,7 +277,7 @@ test('merge: every finding is labelled with its reviewer', async () => {
 // status
 
 test('status: every reviewer approves -> approved, with exactly the no-issue report', async () => {
-    const {result} = await execute('jarvis-review', {args: undefined, probe: probeResult(), reviews: allApprove()})
+    const {result} = await execute('jarvis-review-workflow', {args: undefined, probe: probeResult(), reviews: allApprove()})
     assert.strictEqual(result.status, 'approved')
     assert.strictEqual(result.report, APPROVED_REPORT)
     assert.deepStrictEqual(result.missing, [])
@@ -305,7 +305,7 @@ const missingTable = [
 ]
 for (const row of missingTable) {
     test(`status: ${row.name}, never approved`, async () => {
-        const {result} = await execute('jarvis-review', {args: undefined, probe: probeResult(), reviews: row.reviews})
+        const {result} = await execute('jarvis-review-workflow', {args: undefined, probe: probeResult(), reviews: row.reviews})
         assert.strictEqual(result.status, row.status)
         assert.deepStrictEqual(result.missing, row.missing)
         assert.ok(result.notices.some(n => n.includes(AGENT[row.missing[0]])), 'the missing reviewer is named in notices')
@@ -315,7 +315,7 @@ for (const row of missingTable) {
 }
 
 test('status: approved:true with findings counts as findings and says so', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {
@@ -329,7 +329,7 @@ test('status: approved:true with findings counts as findings and says so', async
 })
 
 test('status: approved:false without findings is not an approval', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {[AGENT.security]: {approved: false, verdict: 'no', findings: []}, [AGENT.code]: approves()},
@@ -351,7 +351,7 @@ const unusableProbes = [
 ]
 for (const row of unusableProbes) {
     test(`probe: ${row.name} -> all three reviewers run, with a notice`, async () => {
-        const {result, reviewerCalls} = await execute('jarvis-review', {
+        const {result, reviewerCalls} = await execute('jarvis-review-workflow', {
             args: undefined,
             probe: row.probe,
             reviews: allApprove(),
@@ -379,7 +379,7 @@ const untrustedBases = [
 ]
 for (const row of trustedBases) {
     test(`base: ${row.name} is used as the diff base`, async () => {
-        const {reviewerCalls} = await execute('jarvis-review', {
+        const {reviewerCalls} = await execute('jarvis-review-workflow', {
             args: undefined,
             probe: probeResult({base: row.base}),
             reviews: allApprove(),
@@ -390,7 +390,7 @@ for (const row of trustedBases) {
 }
 for (const row of untrustedBases) {
     test(`base: ${row.name} -> all three reviewers run with the fallback base block`, async () => {
-        const {result, reviewerCalls} = await execute('jarvis-review', {
+        const {result, reviewerCalls} = await execute('jarvis-review-workflow', {
             args: undefined,
             probe: probeResult({base: row.base}),
             reviews: allApprove(),
@@ -403,7 +403,7 @@ for (const row of untrustedBases) {
         }
     })
     test(`loop base: ${row.name} -> all three reviewers run with the fallback base block`, async () => {
-        const run = await execute('jarvis-coder', {
+        const run = await execute('jarvis-coder-workflow', {
             args: 'a task',
             probe: probeResult({base: row.base}),
             coder: CODER,
@@ -419,7 +419,7 @@ for (const row of untrustedBases) {
 
 for (const exitCode of [2, 3]) {
     test(`probe: ERROR with exit ${exitCode} -> failed, no reviewer runs`, async () => {
-        const {result, reviewerCalls} = await execute('jarvis-review', {
+        const {result, reviewerCalls} = await execute('jarvis-review-workflow', {
             args: undefined,
             probe: probeResult({exitCode, route: '', reviewers: [], error: 'not a git work tree'}),
             reviews: {},
@@ -432,7 +432,7 @@ for (const exitCode of [2, 3]) {
 }
 
 test('probe: a base-head notice from the probe reaches notices, not the report', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({notices: ['base-head']}),
         reviews: allApprove(),
@@ -442,7 +442,7 @@ test('probe: a base-head notice from the probe reaches notices, not the report',
 })
 
 test('result: carries base, route, reviewers and reasons from the probe', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({base: 'b'.repeat(40), reasons: ['security: change is not docs-only']}),
         reviews: allApprove(),
@@ -465,7 +465,7 @@ const argsTable = [
 ]
 for (const row of argsTable) {
     test(`args: ${row.name}`, async () => {
-        const run = await execute('jarvis-review', {args: row.args, probe: probeResult(), reviews: allApprove()})
+        const run = await execute('jarvis-review-workflow', {args: row.args, probe: probeResult(), reviews: allApprove()})
         assert.strictEqual(run.result.status, 'approved')
         const probeCall = run.calls.find(c => c.agentType === 'general-purpose')
         assert.ok(probeCall.prompt.includes('review-routing/probe.sh'))
@@ -487,7 +487,7 @@ const invalidArgs = [
 ]
 for (const row of invalidArgs) {
     test(`args: ${row.name} -> failed, and no agent starts`, async () => {
-        const run = await execute('jarvis-review', {args: row.args, probe: probeResult(), reviews: allApprove()})
+        const run = await execute('jarvis-review-workflow', {args: row.args, probe: probeResult(), reviews: allApprove()})
         assert.strictEqual(run.result.status, 'failed')
         assert.strictEqual(run.calls.length, 0)
         assert.strictEqual(run.result.report, '')
@@ -497,7 +497,7 @@ for (const row of invalidArgs) {
 // report
 
 test('report: five fields per finding, highest severity first, reviewer label, no summary', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {
@@ -521,7 +521,7 @@ test('report: five fields per finding, highest severity first, reviewer label, n
 })
 
 test('report: a finding without a line is located by file alone', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {[AGENT.security]: rejects(finding({line: undefined, file: 'x.go'})), [AGENT.code]: approves()},
@@ -530,7 +530,7 @@ test('report: a finding without a line is located by file alone', async () => {
 })
 
 test('report: findings that another reviewer also reported name that reviewer in the label', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {[AGENT.security]: rejects(finding()), [AGENT.code]: rejects(finding({issue: 'other'}))},
@@ -539,7 +539,7 @@ test('report: findings that another reviewer also reported name that reviewer in
 })
 
 test('probe: uses haiku at low effort and tightens schemas with additionalProperties: false and line.minimum', async () => {
-    const run = await execute('jarvis-review', {
+    const run = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: allApprove(),
@@ -557,7 +557,7 @@ test('probe: uses haiku at low effort and tightens schemas with additionalProper
 })
 
 test('container surface: cross-checked against probe.files and forwarded only to security reviewer', async () => {
-    const run = await execute('jarvis-review', {
+    const run = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({
             reviewers: ['security', 'code', 'database'],
@@ -579,7 +579,7 @@ test('container surface: cross-checked against probe.files and forwarded only to
 
 test('prompt: FILES list is capped at 100 and logs omitted count (no silent cap)', async () => {
     const files = Array.from({length: 105}, (_, i) => `pkg/f${i}.go`)
-    const run = await execute('jarvis-review', {
+    const run = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({files}),
         reviews: allApprove(),
@@ -594,7 +594,7 @@ test('prompt: FILES list is capped at 100 and logs omitted count (no silent cap)
 })
 
 test('skip route: untrusted probe.base is not returned on skip', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({...DOCS_ONLY_PROBE, base: 'origin/main; rm -rf /'}),
         reviews: {},
@@ -604,7 +604,7 @@ test('skip route: untrusted probe.base is not returned on skip', async () => {
 })
 
 test('report: non-positive line (0) is treated as no line', async () => {
-    const {result} = await execute('jarvis-review', {
+    const {result} = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: {[AGENT.security]: rejects(finding({line: 0, file: 'x.go'})), [AGENT.code]: approves()},
@@ -614,14 +614,14 @@ test('report: non-positive line (0) is treated as no line', async () => {
 })
 
 test('logs: records routing selection and unexpected probe exit codes', async () => {
-    const okRun = await execute('jarvis-review', {
+    const okRun = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult(),
         reviews: allApprove(),
     })
     assert.ok(okRun.logs.some(l => /reviewers: jarvis-security-reviewer, jarvis-code-reviewer/.test(l)))
 
-    const errRun = await execute('jarvis-review', {
+    const errRun = await execute('jarvis-review-workflow', {
         args: undefined,
         probe: probeResult({exitCode: 127}),
         reviews: allApprove(),
@@ -648,8 +648,8 @@ test('merge: jarvis-review and jarvis-coder merge the same findings the same way
         [AGENT.database]: approves(),
     }
     const probe = probeResult({reviewers: ['security', 'code', 'database']})
-    const review = await execute('jarvis-review', {args: undefined, probe, reviews: reviewerOutputs})
-    const loop = await execute('jarvis-coder', {args: 'a task', probe, coder: CODER, reviews: reviewerOutputs})
+    const review = await execute('jarvis-review-workflow', {args: undefined, probe, reviews: reviewerOutputs})
+    const loop = await execute('jarvis-coder-workflow', {args: 'a task', probe, coder: CODER, reviews: reviewerOutputs})
     assert.ok(loop.result.history.length > 0 && loop.result.history[0].findings, 'the loop reviewed round 1')
     assert.deepStrictEqual(summarize(review.result.findings), summarize(loop.result.history[0].findings))
     assert.ok(review.result.findings.length >= 5)
@@ -658,7 +658,7 @@ test('merge: jarvis-review and jarvis-coder merge the same findings the same way
 // jarvis-coder: routing through the probe
 
 test('loop: docs-only from the probe ends the loop with no reviewer', async () => {
-    const run = await execute('jarvis-coder', {
+    const run = await execute('jarvis-coder-workflow', {
         args: 'a task',
         probe: probeResult(DOCS_ONLY_PROBE),
         coder: CODER,
@@ -670,7 +670,7 @@ test('loop: docs-only from the probe ends the loop with no reviewer', async () =
 
 for (const row of forgedSkipTable) {
     test(`loop: ${row.name} -> every reviewer runs`, async () => {
-        const run = await execute('jarvis-coder', {
+        const run = await execute('jarvis-coder-workflow', {
             args: 'a task',
             probe: probeResult(row.probe),
             coder: CODER,
@@ -682,7 +682,7 @@ for (const row of forgedSkipTable) {
 }
 
 test('loop: no changes after the coder round is a failure, not an approval', async () => {
-    const run = await execute('jarvis-coder', {
+    const run = await execute('jarvis-coder-workflow', {
         args: 'a task',
         probe: probeResult(NO_CHANGES_PROBE),
         coder: CODER,
@@ -694,7 +694,7 @@ test('loop: no changes after the coder round is a failure, not an approval', asy
 })
 
 test('loop: the probe selects the reviewers; database only when it says so', async () => {
-    const run = await execute('jarvis-coder', {
+    const run = await execute('jarvis-coder-workflow', {
         args: 'a task',
         probe: probeResult({reviewers: ['security', 'code']}),
         coder: CODER,
@@ -706,7 +706,7 @@ test('loop: the probe selects the reviewers; database only when it says so', asy
 
 for (const row of unusableProbes.filter(r => r.probe && !(r.probe instanceof Error) && r.probe.exitCode === 0)) {
     test(`loop: ${row.name} -> all three reviewers run`, async () => {
-        const run = await execute('jarvis-coder', {
+        const run = await execute('jarvis-coder-workflow', {
             args: 'a task',
             probe: row.probe,
             coder: CODER,
@@ -717,7 +717,7 @@ for (const row of unusableProbes.filter(r => r.probe && !(r.probe instanceof Err
 }
 
 test('loop: an unusable probe runs all three reviewers', async () => {
-    const run = await execute('jarvis-coder', {
+    const run = await execute('jarvis-coder-workflow', {
         args: 'a task',
         probe: probeResult({route: 'maybe'}),
         coder: CODER,
@@ -747,4 +747,7 @@ async function main() {
     process.exit(fail === 0 && pass > 0 ? 0 : 1)
 }
 
-main()
+main().catch(e => {
+    console.error(e)
+    process.exit(1)
+})
