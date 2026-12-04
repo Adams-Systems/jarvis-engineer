@@ -12,21 +12,21 @@
 # The staged directory is named after the descriptor's file stem, and sbx takes
 # the agent name from it.
 #
-# Usage: scripts/stage-kit.sh claude|codex [out-root]   (default: build/kits)
+# Usage: scripts/stage-kit.sh claude|codex|antigravity [out-root]   (default: build/kits)
 
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 usage() {
-	echo "usage: scripts/stage-kit.sh claude|codex [out-root]" >&2
+	echo "usage: scripts/stage-kit.sh claude|codex|antigravity [out-root]" >&2
 	exit 2
 }
 
 [[ $# -ge 1 && $# -le 2 ]] || usage
 agent="$1"
 case "$agent" in
-claude | codex) ;;
+claude | codex | antigravity) ;;
 *) usage ;;
 esac
 out_root="${2:-build/kits}"
@@ -61,7 +61,7 @@ for f in agent/"$agent"/*; do
 	cp "$f" "$dir/"
 done
 
-# The frontend builds the recipe's last stage; the Dockerfile ends on codex.
+# The frontend builds the recipe's last stage.
 {
 	cat Dockerfile
 	echo "# Staged by scripts/stage-kit.sh: the kit is the $agent stage."

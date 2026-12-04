@@ -39,8 +39,8 @@ stage_cases() {
 	expect "$agent: descriptor is staged under the kit name" \
 		'# syntax=docker/sandbox-kit:3' "$(head -n 1 "$dir/$name.yaml" 2>&1)"
 
-	# The frontend builds the recipe's last stage, and the Dockerfile's last
-	# stage is codex, so the staged recipe has to end on the agent's stage.
+	# The frontend builds the recipe's last stage, so the staged recipe has to
+	# end on the agent's stage.
 	expect "$agent: recipe ends on the agent stage" \
 		"FROM $agent" "$(tail -n 1 "$dir/$name.dockerfile" 2>&1)"
 
@@ -80,9 +80,15 @@ stage_cases() {
 
 stage_cases claude jarvis-engineer
 stage_cases codex jarvis-engineer-codex
+stage_cases antigravity jarvis-engineer-antigravity
+
+expect 'antigravity: deny-pg-writes hook script is staged' \
+	'PRESENT' "$([[ -f "$work/antigravity/jarvis-engineer-antigravity/scripts/jarvis-agy-deny-pg-writes.sh" ]] && echo PRESENT || echo MISSING)"
+expect 'antigravity: engineer agent file is staged' \
+	'PRESENT' "$([[ -f "$work/antigravity/jarvis-engineer-antigravity/agent/antigravity/files/home/.gemini/config/agents/engineer.md" ]] && echo PRESENT || echo MISSING)"
 
 expect 'an unknown agent is refused' \
-	'usage: scripts/stage-kit.sh claude|codex' \
+	'usage: scripts/stage-kit.sh claude|codex|antigravity' \
 	"$(./scripts/stage-kit.sh nope "$work/nope" 2>&1)"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

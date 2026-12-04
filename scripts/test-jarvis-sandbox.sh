@@ -167,6 +167,52 @@ expect "--env-file beats the project's .env" "--env-file $work/explicit.env" "$o
 
 launch -h
 expect "the usage documents --publish" "--publish PORT|HOST:PORT" "$out"
+expect "the usage lists all three agents" "Usage: jarvis-sandbox claude|codex|antigravity" "$out"
+
+# --- antigravity agent support --------------------------------------------
+launch_agent() {
+	local ag="$1"
+	shift
+	out="$(STUB_LOG="$work/calls" PATH="$work/bin:$PATH" /bin/bash "$script" "$ag" --dry-run \
+		--env-file "$work/env" "$@" "$work/workspace" 2>&1)"
+	status=$?
+	plan="$(printf '%s\n' "$out" | grep '^+ ' || true)"
+}
+
+launch_agent antigravity
+expect "antigravity exits 0" "status=0" "status=$status"
+expect "antigravity defaults sandbox name to jarvis-engineer-<dir>-antigravity" \
+	"sbx create --name jarvis-engineer-workspace-antigravity" "$plan"
+expect "antigravity stages and passes jarvis-engineer-antigravity kit" \
+	"$repo/build/kits/jarvis-engineer-antigravity $work/workspace" "$plan"
+expect "antigravity attaches by default" \
+	"+ sbx run --name jarvis-engineer-workspace-antigravity" "$plan"
+
+launch_agent antigravity --detach
+expect "antigravity --detach creates the sandbox" \
+	"sbx create --name jarvis-engineer-workspace-antigravity" "$plan"
+expect_not "antigravity --detach does not attach" "sbx run" "$plan"
+
+launch_agent antigravity --publish 8080
+expect "antigravity --publish publishes on the default sandbox" \
+	"+ sbx port publish jarvis-engineer-workspace-antigravity 8080:8080" "$plan"
+
+STUB_SBX_LS=jarvis-engineer-workspace-antigravity launch_agent antigravity --recreate
+expect "antigravity --recreate removes the existing sandbox" \
+	"+ sbx rm --force jarvis-engineer-workspace-antigravity" "$plan"
+expect "antigravity --recreate creates a fresh sandbox" \
+	"sbx create --name jarvis-engineer-workspace-antigravity" "$plan"
+
+out="$(STUB_LOG="$work/calls" PATH="$work/bin:$PATH" /bin/bash "$script" claude antigravity --dry-run \
+	--env-file "$work/env" "$work/workspace" 2>&1)"
+status=$?
+expect "two agents (claude antigravity) exits 2" "status=2" "status=$status"
+expect "two agents prints usage" "Usage: jarvis-sandbox claude|codex|antigravity" "$out"
+
+out="$(STUB_LOG="$work/calls" PATH="$work/bin:$PATH" /bin/bash "$script" --dry-run "$work/workspace" 2>&1)"
+status=$?
+expect "missing agent exits 2" "status=2" "status=$status"
+expect "missing agent lists antigravity" "antigravity" "$out"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

@@ -8,12 +8,14 @@
 # directory as its workspace, and attaches. An existing sandbox is re-attached,
 # never replaced, unless --recreate is passed.
 #
-# Usage: jarvis-sandbox claude|codex [options] [workspace]
+# Usage: jarvis-sandbox claude|codex|antigravity [options] [workspace]
 #
-#   claude|codex      the agent to run; required, there is no default
+#   claude|codex|antigravity
+#                     the agent to run; required, there is no default
 #   workspace         directory to mount (default: the current directory)
-#   --name NAME       sandbox name (default: jarvis-engineer-<dir>, or
-#                     jarvis-engineer-<dir>-codex for codex)
+#   --name NAME       sandbox name (default: jarvis-engineer-<dir>,
+#                     jarvis-engineer-<dir>-codex for codex, or
+#                     jarvis-engineer-<dir>-antigravity for antigravity)
 #   --env-file FILE   credentials passed at create time. Default, first match:
 #                     $JARVIS_ENV_FILE, .env in the workspace, .env in this repo
 #   --recreate        remove an existing sandbox of that name first
@@ -75,7 +77,7 @@ publish_spec() {
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
-	claude | codex)
+	claude | codex | antigravity)
 		[[ -z "$agent" ]] || usage
 		agent="$1"
 		;;
@@ -112,7 +114,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$agent" ]]; then
-	echo "jarvis-sandbox: name the agent: claude or codex" >&2
+	echo "jarvis-sandbox: name the agent: claude, codex, or antigravity" >&2
 	usage
 fi
 
@@ -124,11 +126,11 @@ workspace="$(cd "${workspace:-.}" && pwd)" || {
 if [[ -z "$name" ]]; then
 	slug="$(basename "$workspace" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//')"
 	[[ -n "$slug" ]] || slug=workspace
-	if [[ "$agent" == codex ]]; then
-		name="jarvis-engineer-$slug-codex"
-	else
-		name="jarvis-engineer-$slug"
-	fi
+	case "$agent" in
+	claude) name="jarvis-engineer-$slug" ;;
+	codex) name="jarvis-engineer-$slug-codex" ;;
+	antigravity) name="jarvis-engineer-$slug-antigravity" ;;
+	esac
 fi
 
 # Echo and run, or only echo with --dry-run.
