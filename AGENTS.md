@@ -374,8 +374,7 @@ Review on Claude Code is a fan-out, not one generalist pass. `shared/role/delega
 (appended to `ROLE.md`) tells the orchestrator not to use `jarvis-reviewer` and to run the
 `review-routing` probe, which picks the reviewers from the diff: `jarvis-security-reviewer` (pinned
 to `opus`) and `jarvis-code-reviewer` on every diff that is not docs-only (agent, skill, rule and
-role markdown never counts as docs), plus `jarvis-database-reviewer` (preloads `sql-code-review` and
-`sql-optimization`) when a changed path or an added or removed line looks like SQL. A docs-only
+role markdown never counts as docs), plus `jarvis-database-reviewer` (preloads `database-review`) when a changed path or an added or removed line looks like SQL. A docs-only
 change gets no reviewer. The reviewers run in parallel and the orchestrator merges
 their findings by owner.
 
