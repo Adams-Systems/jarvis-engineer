@@ -390,7 +390,7 @@ branch commits are still reviewed; when it falls back to `HEAD` it prints `NOTIC
 modes. Change the rules in `probe.sh` and its tests (`scripts/test-review-routing.sh`, run by
 `make verify-sync`), not in the consumers.
 
-The `implement-review-loop` workflow does the same in JS: a low-effort `general-purpose` agent runs
+The `jarvis-coder-workflow` workflow does the same in JS: a low-effort `general-purpose` agent runs
 the probe and transcribes its records (`route`, `reviewers`, `reasons`, `notices`, `files`),
 `parallel()` runs the selected reviewers, and a round is approved only when every reviewer returns
 `approved` with no findings (a reviewer that returns nothing counts as a rejection; a probe that
@@ -400,7 +400,7 @@ report is not reviewed; if the probe reports no changes after the coder round, t
 (`jarvis-coder`, `jarvis-security-reviewer`, ...): the workflow resolves them from the Agent tool's
 registry, which keys agents by `name`.
 
-The `jarvis-review` workflow (`/jarvis-review`, hand-owned in `.claude/workflows/`) reviews the
+The `jarvis-review-workflow` workflow (`/jarvis-review-workflow`, hand-owned in `.claude/workflows/`) reviews the
 current change with no coder. Input is a task string or `{task?, base?}` (a base outside
 `^[A-Za-z0-9._/@{}~^-]+$`, or starting with `-`, fails before any agent starts). One `Probe` agent
 runs `probe.sh`; `parallel()` runs the reviewers it selects and waits for all of them; plain JS
