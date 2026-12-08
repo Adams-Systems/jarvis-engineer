@@ -430,6 +430,24 @@ holds_no_routing_rules() {
 	done
 }
 
+claude_delegation_points_at_review_workflow() {
+	local f
+	for f in shared/role/delegation.claude.md agent/claude/files/home/ROLE.md; do
+		if [[ ! -f "$ROOT/$f" ]]; then
+			printf 'missing %s' "$f"
+			return 1
+		fi
+		if grep -Fq 'jarvis-review.js' "$ROOT/$f"; then
+			printf '%s references nonexistent jarvis-review.js' "$f"
+			return 1
+		fi
+		if ! grep -Fq '~/.claude/workflows/jarvis-review-workflow.js' "$ROOT/$f"; then
+			printf '%s does not reference ~/.claude/workflows/jarvis-review-workflow.js' "$f"
+			return 1
+		fi
+	done
+}
+
 generated_copies_are_executable() {
 	local f
 	for f in shared/skills/review-routing/probe.sh "$KIT_SKILL/probe.sh" "$CODEX_SKILL/probe.sh" "$ANTIGRAVITY_SKILL/probe.sh"; do
@@ -547,6 +565,8 @@ run_case "single-source: reviewer.md and its generated copies give docs-only no 
 	docs_only_gets_no_reviewer
 run_case "single-source: no consumer holds the routing rules, each calls probe.sh" \
 	holds_no_routing_rules
+run_case "single-source: Claude delegation points at jarvis-review-workflow.js" \
+	claude_delegation_points_at_review_workflow
 run_case "single-source: SKILL.md carries only generator-allowed frontmatter" \
 	skill_frontmatter_is_generator_clean
 run_case "exec-bit: the source and both generated copies are executable" \
