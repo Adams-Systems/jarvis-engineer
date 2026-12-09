@@ -4,6 +4,10 @@ agent.log
 latest
 .mcp.json
 docs/
+# Generated/hand-owned Claude kit config. A user-global ignore of .claude
+# (common for agent tooling) would otherwise keep workflows and kit files out
+# of commits and break clean checkouts/CI.
+!/agent/claude/files/home/.claude/
 # Generated Codex kit skills. A user-global ignore of .agents (common for
 # agent tooling) would otherwise keep them out of the commit and fail
 # sync-agents.sh --check in CI.
