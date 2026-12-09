@@ -47,14 +47,23 @@ stage_cases() {
 	expect "$agent: recipe is the repo Dockerfile plus that stage" \
 		'SAME' "$(sed '$d' "$dir/$name.dockerfile" | sed '$d' | cmp -s - Dockerfile && echo SAME || echo DIFFERENT)"
 
-	# Every COPY source the recipe names must be in the context, except the
-	# other agent's kit home: BuildKit builds only the stages the last one needs.
+	# Every host-context COPY source the recipe names must be in the context, except
+	# the other agent's kit home (BuildKit builds only the stages the last one
+	# needs) and `COPY --from=` stage copies.
 	missing=''
 	while IFS= read -r src; do
 		[[ -e "$dir/$src" ]] || missing="$missing $src"
-	done < <(awk '$1 == "COPY" { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' Dockerfile |
-		grep -v '^agent/' ; awk '$1 == "COPY" { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' Dockerfile |
-		grep "^agent/$agent/" || true)
+	done < <(awk '$1 == "COPY" {
+		from_stage = 0
+		for (i = 2; i < NF; i++) if ($i ~ /^--from=/) from_stage = 1
+		if (from_stage) next
+		for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i
+	}' Dockerfile | grep -v '^agent/' ; awk '$1 == "COPY" {
+		from_stage = 0
+		for (i = 2; i < NF; i++) if ($i ~ /^--from=/) from_stage = 1
+		if (from_stage) next
+		for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i
+	}' Dockerfile | grep "^agent/$agent/" || true)
 	expect "$agent: every COPY source is in the context" 'NONE' "${missing:-NONE}"
 
 	# Files a descriptor names (agent-context@1 contentFile) are read from the
@@ -65,8 +74,24 @@ stage_cases() {
 			'SAME' "$(cmp -s "$src" "$dir/$(basename "$src")" && echo SAME || echo DIFFERENT)"
 	done
 
-	expect "$agent: kit home is staged byte for byte" \
-		'SAME' "$(diff -r -x .DS_Store "agent/$agent/files/home" "$dir/agent/$agent/files/home" >/dev/null && echo SAME || echo DIFFERENT)"
+	# Hand-owned files under agent/$agent/files/home are staged byte-for-byte,
+	# excluding any leftover untracked generated directories on the host.
+	expected_home="$work/expected-$agent-home"
+	rm -rf "$expected_home"
+	cp -R "agent/$agent/files/home" "$expected_home"
+	case "$agent" in
+	claude) rm -rf "$expected_home/ROLE.md" "$expected_home/.claude/agents" "$expected_home/.claude/rules" "$expected_home/.claude/skills" ;;
+	codex) rm -rf "$expected_home/.codex" "$expected_home/.agents" "$expected_home/.jarvis" ;;
+	antigravity) rm -rf "$expected_home/.gemini" "$expected_home/.jarvis" ;;
+	esac
+	expect "$agent: hand-owned kit home is staged byte for byte" \
+		'SAME' "$(diff -r -x .DS_Store "$expected_home" "$dir/agent/$agent/files/home" >/dev/null && echo SAME || echo DIFFERENT)"
+
+	expect "$agent: shared/ is staged byte for byte" \
+		'SAME' "$(diff -r -x .DS_Store shared "$dir/shared" >/dev/null && echo SAME || echo DIFFERENT)"
+
+	expect "$agent: sync-agents.sh is staged" \
+		'PRESENT' "$([[ -x "$dir/scripts/sync-agents.sh" ]] && echo PRESENT || echo MISSING)"
 
 	expect "$agent: no .DS_Store reaches the context" \
 		'0' "$(find "$dir" -name .DS_Store | wc -l | tr -d ' ')"
@@ -84,8 +109,8 @@ stage_cases antigravity jarvis-engineer-antigravity
 
 expect 'antigravity: deny-pg-writes hook script is staged' \
 	'PRESENT' "$([[ -f "$work/antigravity/jarvis-engineer-antigravity/scripts/jarvis-agy-deny-pg-writes.sh" ]] && echo PRESENT || echo MISSING)"
-expect 'antigravity: engineer agent file is staged' \
-	'PRESENT' "$([[ -f "$work/antigravity/jarvis-engineer-antigravity/agent/antigravity/files/home/.gemini/config/agents/engineer.md" ]] && echo PRESENT || echo MISSING)"
+expect 'antigravity: delegation fragment is staged under shared/' \
+	'PRESENT' "$([[ -f "$work/antigravity/jarvis-engineer-antigravity/shared/role/delegation.antigravity.md" ]] && echo PRESENT || echo MISSING)"
 
 expect 'an unknown agent is refused' \
 	'usage: scripts/stage-kit.sh claude|codex|antigravity' \

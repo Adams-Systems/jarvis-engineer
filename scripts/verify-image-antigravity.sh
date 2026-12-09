@@ -73,7 +73,13 @@ printf '== image acceptance: %s ==\n' "$IMAGE"
 # rules index, skills and full rules under /home/agent, and sbx keeps the
 # image's home on create. Compared byte for byte with the kit tree. Kit paths
 # carry no spaces (the generator only emits [a-z0-9-] names).
-KIT_HOME=agent/antigravity/files/home
+KIT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/verify-image-antigravity.XXXXXX")"
+trap 'rm -rf "$KIT_HOME"' EXIT
+cp -R agent/antigravity/files/home/. "$KIT_HOME"/
+./scripts/sync-agents.sh --target antigravity --out "$KIT_HOME" >/dev/null || {
+	echo "verify-image-antigravity: sync-agents.sh failed" >&2
+	exit 1
+}
 kit_files="$(cd "$KIT_HOME" && find . -type f ! -name .DS_Store | sort | tr '\n' ' ')"
 manifest='for f in '"$kit_files"'; do printf "%s %s\n" "$(cksum <"$f")" "$f"; done'
 report 'kit content is baked into the agent home byte for byte' \

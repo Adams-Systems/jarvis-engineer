@@ -556,6 +556,76 @@ same_output_across_locales() {
 	fi
 }
 
+validate_checks_without_writing() {
+	local before after
+	before="$(kits_sum "$1")"
+	gen "$1" --validate
+	expect_rc 0 || return 1
+	after="$(kits_sum "$1")"
+	if [[ "$before" != "$after" ]]; then
+		printf -- '--validate modified the kit'
+		return 1
+	fi
+}
+
+validate_rejects_invalid_source() {
+	put "$1/shared/agents/alpha.md" '---\nname: jarvis-alpha\n---\n\nBody.\n'
+	gen "$1" --validate
+	expect_rc 2
+}
+
+out_writes_all_targets_without_touching_kit() {
+	local dest="$1/out-all" before after
+	before="$(kits_sum "$1")"
+	gen "$1" --out "$dest"
+	expect_rc 0 || return 1
+	after="$(kits_sum "$1")"
+	if [[ "$before" != "$after" ]]; then
+		printf -- '--out modified the kit'
+		return 1
+	fi
+	if [[ ! -f "$dest/claude/ROLE.md" || ! -f "$dest/codex/.codex/AGENTS.md" || ! -f "$dest/antigravity/.gemini/config/agents/engineer.md" ]]; then
+		printf -- '--out did not emit all three target trees'
+		return 1
+	fi
+}
+
+out_with_target_writes_single_home_and_keeps_hand_owned() {
+	local dest="$1/out-claude"
+	put "$dest/.claude/settings.json" "$HAND_SETTINGS"
+	put "$dest/.claude/rules/stale.md" "stale\n"
+	gen "$1" --out "$dest" --target claude
+	expect_rc 0 || return 1
+	expect_bytes "$dest/.claude/settings.json" "$HAND_SETTINGS" || return 1
+	if [[ ! -f "$dest/ROLE.md" || ! -f "$dest/.claude/agents/alpha.md" || ! -f "$dest/.claude/skills/demo/SKILL.md" ]]; then
+		printf -- '--out --target claude missed generated files'
+		return 1
+	fi
+	if [[ -e "$dest/.claude/rules/stale.md" ]]; then
+		printf -- '--out --target claude kept stale file in owned subtree'
+		return 1
+	fi
+	if [[ -d "$dest/codex" || -d "$dest/antigravity" || -d "$dest/.codex" || -d "$dest/.gemini" ]]; then
+		printf -- '--out --target claude emitted files for other targets'
+		return 1
+	fi
+}
+
+rejects_invalid_flag_combos() {
+	out="$("$BASH" "$GEN" --root "$1" --target claude 2>&1)"
+	rc=$?
+	expect_rc 2 || return 1
+	out="$("$BASH" "$GEN" --root "$1" --out "$1/o" --target nope 2>&1)"
+	rc=$?
+	expect_rc 2 || return 1
+	out="$("$BASH" "$GEN" --root "$1" --check --validate 2>&1)"
+	rc=$?
+	expect_rc 2 || return 1
+	out="$("$BASH" "$GEN" --root "$1" --validate --out "$1/o" 2>&1)"
+	rc=$?
+	expect_rc 2
+}
+
 # ---- the table ----
 
 printf '== sync-agents acceptance ==\n'
@@ -797,6 +867,17 @@ run_case "check: does not modify the kit and leaves no temp directory behind" \
 
 run_case "determinism: identical output under LC_ALL=C and LC_ALL=en_US.UTF-8" \
 	same_output_across_locales
+
+run_case "validate: succeeds on valid shared/ without modifying kit" \
+	validate_checks_without_writing
+run_case "validate: rejects invalid shared/ source with exit 2" \
+	validate_rejects_invalid_source
+run_case "out: writes all three targets under --out without modifying kit" \
+	out_writes_all_targets_without_touching_kit
+run_case "out: --target claude writes directly to --out and preserves hand-owned files" \
+	out_with_target_writes_single_home_and_keeps_hand_owned
+run_case "reject: invalid --out / --target / --validate flag combinations" \
+	rejects_invalid_flag_combos
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 && $pass -gt 0 ]]

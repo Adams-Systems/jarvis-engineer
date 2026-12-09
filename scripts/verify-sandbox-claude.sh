@@ -17,8 +17,14 @@ cd "$(dirname "$0")/.."
 CONFIG=config.json
 PLUGIN_COUNT="$(jq -r '.plugins | length' "$CONFIG")"
 
-# The kit's generated content, compared with what the sandbox received.
-KIT_HOME=agent/claude/files/home
+# The kit's hand-owned + generated content, compared with what the sandbox received.
+KIT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/verify-sandbox-claude.XXXXXX")"
+trap 'rm -rf "$KIT_HOME"' EXIT
+cp -R agent/claude/files/home/. "$KIT_HOME"/
+./scripts/sync-agents.sh --target claude --out "$KIT_HOME" >/dev/null || {
+	echo "verify-sandbox-claude: sync-agents.sh failed" >&2
+	exit 1
+}
 
 SANDBOX="${1:-}"
 if [[ -z "$SANDBOX" ]]; then

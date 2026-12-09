@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Generates the committed kit content from the hand-edited shared/ tree.
+# Generates kit content from the hand-edited shared/ tree.
 #
 # shared/ is the single source of truth for the orchestrator role, the
 # sub-agents, the rules and the skills. This script is a pure function from
@@ -20,8 +20,12 @@
 # index of the rules, and the rules themselves (frontmatter stripped) under
 # ~/.jarvis/rules.
 #
-# Usage: scripts/sync-agents.sh [--check] [--root DIR]
-#   --root DIR  directory holding shared/ and the kits (default: repo root)
+# Usage: scripts/sync-agents.sh [--check | --validate | --out DIR [--target claude|codex|antigravity]] [--root DIR]
+#   --root DIR     directory holding shared/ and the kits (default: repo root)
+#   --validate     validate shared/ sources and build checks without writing files
+#   --out DIR      write generated output to DIR (under claude/, codex/, antigravity/,
+#                  or directly into DIR when --target is also passed)
+#   --target NAME  emit only claude, codex, or antigravity into --out DIR
 #
 # Exit: 0 ok, 1 drift (sync-agents not yet run), 2 invalid source, usage, or a
 # kit path that could not be written.
@@ -70,7 +74,7 @@ SKILL_REQUIRED="name description"
 CONTROL_CHARS="$(printf '[\001-\010\013-\037\177]')"
 
 usage() {
-	printf 'usage: %s [--check] [--root DIR]\n' "$0" >&2
+	printf 'usage: %s [--check | --validate | --out DIR [--target claude|codex|antigravity]] [--root DIR]\n' "$0" >&2
 	exit 2
 }
 
@@ -687,24 +691,28 @@ report_drift() {
 	return $drift
 }
 
-# install_owned <built home> <kit home, root-relative> <owned paths> -- non-zero
-# on the first path it cannot replace.
+# install_owned <built home> <dest dir> <label> <owned paths> -- non-zero on
+# the first path it cannot replace.
 install_owned() {
-	local built="$1" kit="$ROOT/$2" path
-	for path in $3; do
-		mkdir -p "$(dirname "$kit/$path")" &&
-			rm -rf "${kit:?}/$path" &&
-			cp -R "$built/$path" "$kit/$path" || {
-			printf 'sync-agents: could not write %s/%s\n' "$2" "$path" >&2
+	local built="$1" dest="$2" label="$3" path
+	for path in $4; do
+		mkdir -p "$(dirname "$dest/$path")" &&
+			rm -rf "${dest:?}/$path" &&
+			cp -R "$built/$path" "$dest/$path" || {
+			printf 'sync-agents: could not write %s/%s\n' "$label" "$path" >&2
 			return 1
 		}
 	done
 }
 
 check=0
+validate=0
+out_dir=''
+target=''
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--check) check=1 ;;
+	--validate) validate=1 ;;
 	--root)
 		[[ $# -ge 2 ]] || usage
 		ROOT="$(cd "$2" 2>/dev/null && pwd)" || {
@@ -713,10 +721,29 @@ while [[ $# -gt 0 ]]; do
 		}
 		shift
 		;;
+	--out)
+		[[ $# -ge 2 && -n "$2" ]] || usage
+		out_dir="$2"
+		shift
+		;;
+	--target)
+		[[ $# -ge 2 ]] || usage
+		case "$2" in
+		claude | codex | antigravity) target="$2" ;;
+		*) usage ;;
+		esac
+		shift
+		;;
 	*) usage ;;
 	esac
 	shift
 done
+
+if [[ $((check + validate)) -gt 1 ]] ||
+	{ [[ $check -eq 1 || $validate -eq 1 ]] && [[ -n "$out_dir" ]]; } ||
+	{ [[ -n "$target" && -z "$out_dir" ]]; }; then
+	usage
+fi
 
 SHARED="$ROOT/shared"
 
@@ -729,18 +756,46 @@ if ! build "$WORK/out"; then
 	exit 2
 fi
 
+if [[ $validate -eq 1 ]]; then
+	exit 0
+fi
+
 if [[ $check -eq 1 ]]; then
 	drift=0
 	report_drift "$WORK/out/claude" "$CLAUDE_HOME" "$CLAUDE_OWNED" || drift=1
 	report_drift "$WORK/out/codex" "$CODEX_HOME" "$CODEX_OWNED" || drift=1
 	report_drift "$WORK/out/antigravity" "$ANTIGRAVITY_HOME" "$ANTIGRAVITY_OWNED" || drift=1
 	if [[ $drift -ne 0 ]]; then
-		printf 'run: make sync\n'
+		printf 'run: ./scripts/sync-agents.sh\n'
 		exit 1
 	fi
 	exit 0
 fi
 
-install_owned "$WORK/out/claude" "$CLAUDE_HOME" "$CLAUDE_OWNED" &&
-	install_owned "$WORK/out/codex" "$CODEX_HOME" "$CODEX_OWNED" &&
-	install_owned "$WORK/out/antigravity" "$ANTIGRAVITY_HOME" "$ANTIGRAVITY_OWNED" || exit 2
+if [[ -n "$out_dir" ]]; then
+	mkdir -p "$out_dir" || {
+		printf 'sync-agents: could not create %s\n' "$out_dir" >&2
+		exit 2
+	}
+	case "$target" in
+	claude)
+		install_owned "$WORK/out/claude" "$out_dir" "$out_dir" "$CLAUDE_OWNED" || exit 2
+		;;
+	codex)
+		install_owned "$WORK/out/codex" "$out_dir" "$out_dir" "$CODEX_OWNED" || exit 2
+		;;
+	antigravity)
+		install_owned "$WORK/out/antigravity" "$out_dir" "$out_dir" "$ANTIGRAVITY_OWNED" || exit 2
+		;;
+	'')
+		install_owned "$WORK/out/claude" "$out_dir/claude" "$out_dir/claude" "$CLAUDE_OWNED" &&
+			install_owned "$WORK/out/codex" "$out_dir/codex" "$out_dir/codex" "$CODEX_OWNED" &&
+			install_owned "$WORK/out/antigravity" "$out_dir/antigravity" "$out_dir/antigravity" "$ANTIGRAVITY_OWNED" || exit 2
+		;;
+	esac
+	exit 0
+fi
+
+install_owned "$WORK/out/claude" "$ROOT/$CLAUDE_HOME" "$CLAUDE_HOME" "$CLAUDE_OWNED" &&
+	install_owned "$WORK/out/codex" "$ROOT/$CODEX_HOME" "$CODEX_HOME" "$CODEX_OWNED" &&
+	install_owned "$WORK/out/antigravity" "$ROOT/$ANTIGRAVITY_HOME" "$ANTIGRAVITY_HOME" "$ANTIGRAVITY_OWNED" || exit 2

@@ -183,9 +183,9 @@ expect "verify-agy-hooks runs the antigravity hook tests" \
 expect "clean removes the staged kits" \
 	"rm -rf build/kits" \
 	"$(dry clean)"
-expect "sync needs no agent" \
-	"./scripts/sync-agents.sh" \
-	"$(dry sync)"
+expect "verify-sync validates shared/ without an agent" \
+	"./scripts/sync-agents.sh --validate" \
+	"$(dry verify-sync)"
 
 # --- the Makefile runs these scripts directly, so each must be executable ---
 for script in verify-image-claude verify-image-codex verify-image-antigravity verify-sandbox-claude verify-sandbox-codex verify-sandbox-antigravity stage-kit zap-api-scan test-zap-api-scan jarvis-sandbox test-jarvis-sandbox jarvis-agy-deny-pg-writes test-jarvis-agy-deny-pg-writes; do

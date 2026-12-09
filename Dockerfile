@@ -211,6 +211,14 @@ ENV HOME=/home/agent \
   AZURE_MCP_COLLECT_TELEMETRY=false
 
 
+FROM common AS claude-generated
+COPY shared/ /tmp/shared/
+COPY scripts/sync-agents.sh /tmp/sync-agents.sh
+RUN chmod 0755 /tmp/sync-agents.sh \
+  && mkdir -p /out \
+  && /tmp/sync-agents.sh --root /tmp --target claude --out /out
+
+
 FROM common AS claude
 
 # The target and AGENT must agree: `common` was built on base-${AGENT}, so
@@ -219,10 +227,9 @@ ARG AGENT
 RUN test "${AGENT}" = claude \
   || { echo "target claude needs --build-arg AGENT=claude (got '${AGENT}'); use: make build claude" >&2; exit 1; }
 
-# The kit content generated from shared/ (role, agents, rules, skills, the
-# workflow, the role label and the hand-owned settings.json). A v3 kit has no
+# Hand-owned kit files (settings.json, workflows, .jarvis-role). A v3 kit has no
 # files/home injection, and sbx keeps the image's home on create, so the image
-# carries it. Copied before the plugin install so that install merges its keys
+# carries them. Copied before the plugin install so that install merges its keys
 # into the kit's settings.json instead of the other way round.
 COPY --chown=1000:1000 agent/claude/files/home/ /home/agent/
 
@@ -266,6 +273,12 @@ COPY scripts/install-agent-skills.sh /usr/local/bin/install-agent-skills
 RUN chmod 0755 /usr/local/bin/install-agent-skills \
   && su agent -s /bin/sh -c "HOME=/home/agent install-agent-skills claude-code"
 
+# Generated kit content (ROLE.md, .claude/agents, .claude/rules, .claude/skills).
+# Copied after plugin and third-party skill installs so edits to shared/ do not
+# invalidate those download layers, and directory COPY merges without replacing
+# third-party skills or settings.json.
+COPY --from=claude-generated --chown=1000:1000 /out/ /home/agent/
+
 # Snapshot the two settings keys the install just wrote. `sbx create` recreates
 # ~/.claude/settings.json from scratch, so those keys never reach a sandbox --
 # the cache survives but every plugin comes up disabled. The kits' startup steps
@@ -294,6 +307,7 @@ RUN node -e ' \
 
 # Fail the build rather than ship an image whose Claude-only pieces do not work.
 RUN su agent -s /bin/sh -c 'test -x /usr/local/share/ai-memory/hooks/claude-code/session-start.sh' \
+  && su agent -s /bin/sh -c 'test -r /home/agent/ROLE.md && test -r /home/agent/.claude/agents/coder.md' \
   && su agent -s /bin/sh -c 'HOME=/home/agent /home/agent/.local/bin/claude plugin list --json' \
   | grep -q '"enabled": true' \
   && su agent -s /bin/sh -c 'HOME=/home/agent restore-claude-plugins' \
@@ -311,6 +325,14 @@ USER agent
 CMD ["--append-system-prompt-file", "/home/agent/ROLE.md"]
 
 
+FROM common AS codex-generated
+COPY shared/ /tmp/shared/
+COPY scripts/sync-agents.sh /tmp/sync-agents.sh
+RUN chmod 0755 /tmp/sync-agents.sh \
+  && mkdir -p /out \
+  && /tmp/sync-agents.sh --root /tmp --target codex --out /out
+
+
 FROM common AS codex
 
 # See the claude stage: the target and AGENT must agree.
@@ -318,10 +340,8 @@ ARG AGENT
 RUN test "${AGENT}" = codex \
   || { echo "target codex needs --build-arg AGENT=codex (got '${AGENT}'); use: make build codex" >&2; exit 1; }
 
-# The kit content generated from shared/ (AGENTS.md, sub-agents, skills, rules
-# and the role label). A v3 kit has no files/home injection, and sbx keeps the
-# image's home on create, so the image carries it. Copied before the skills
-# install, which adds to ~/.agents/skills.
+# Hand-owned kit files (.jarvis-role). A v3 kit has no files/home injection, and
+# sbx keeps the image's home on create, so the image carries them.
 COPY --chown=1000:1000 agent/codex/files/home/ /home/agent/
 
 # Re-trusts ai-memory's hooks on every sandbox start (Codex runs untrusted
@@ -336,8 +356,12 @@ COPY scripts/install-agent-skills.sh /usr/local/bin/install-agent-skills
 RUN chmod 0755 /usr/local/bin/install-agent-skills \
   && su agent -s /bin/sh -c "HOME=/home/agent install-agent-skills codex"
 
+# Generated kit content (.codex/AGENTS.md, .codex/agents, .agents/skills, .jarvis/rules).
+COPY --from=codex-generated --chown=1000:1000 /out/ /home/agent/
+
 # Fail the build rather than ship an image whose Codex-only pieces do not work.
 RUN su agent -s /bin/sh -c 'test -x /usr/local/share/ai-memory/hooks/codex/session-start.sh' \
+  && su agent -s /bin/sh -c 'test -r /home/agent/.codex/AGENTS.md' \
   && su agent -s /bin/sh -c '/usr/local/bin/codex --version' \
   && su agent -s /bin/sh -c 'command -v trust-codex-hooks'
 
@@ -349,6 +373,14 @@ USER agent
 CMD ["--model", "gpt-5.6-terra"]
 
 
+FROM common AS antigravity-generated
+COPY shared/ /tmp/shared/
+COPY scripts/sync-agents.sh /tmp/sync-agents.sh
+RUN chmod 0755 /tmp/sync-agents.sh \
+  && mkdir -p /out \
+  && /tmp/sync-agents.sh --root /tmp --target antigravity --out /out
+
+
 FROM common AS antigravity
 
 # See the claude stage: the target and AGENT must agree.
@@ -356,10 +388,8 @@ ARG AGENT
 RUN test "${AGENT}" = antigravity \
   || { echo "target antigravity needs --build-arg AGENT=antigravity (got '${AGENT}'); use: make build antigravity" >&2; exit 1; }
 
-# The kit content generated from shared/ (agents, rules index, skills, full
-# rules under ~/.jarvis/rules, and the role label). A v3 kit has no files/home
-# injection, and sbx keeps the image's home on create, so the image carries it.
-# Copied before the skills install, which adds to ~/.gemini/config/skills.
+# Hand-owned kit files (.jarvis-role). A v3 kit has no files/home injection, and
+# sbx keeps the image's home on create, so the image carries them.
 COPY --chown=1000:1000 agent/antigravity/files/home/ /home/agent/
 
 # PreToolUse hook that hard-denies Postgres MCP write tools. Lives outside
@@ -372,6 +402,9 @@ RUN chmod 0755 /usr/local/bin/jarvis-agy-deny-pg-writes
 COPY scripts/install-agent-skills.sh /usr/local/bin/install-agent-skills
 RUN chmod 0755 /usr/local/bin/install-agent-skills \
   && su agent -s /bin/sh -c "HOME=/home/agent install-agent-skills antigravity"
+
+# Generated kit content (.gemini/config/{agents,rules,skills}, .jarvis/rules).
+COPY --from=antigravity-generated --chown=1000:1000 /out/ /home/agent/
 
 # Fail the build rather than ship an image whose Antigravity-only pieces do not work.
 RUN su agent -s /bin/sh -c 'test -x /usr/local/share/ai-memory/hooks/antigravity-cli/session-start.sh' \

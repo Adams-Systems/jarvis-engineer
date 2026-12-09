@@ -189,7 +189,13 @@ check 'node is new enough for postgres-mcp' \
 # home on create. Compared byte for byte against the kit tree, so a stale image
 # fails here. The kit's settings.json is excluded: the plugin install merges
 # its own keys into that file, so it is checked by key below instead.
-KIT_HOME=agent/claude/files/home
+KIT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/verify-image-claude.XXXXXX")"
+trap 'rm -rf "$KIT_HOME"' EXIT
+cp -R agent/claude/files/home/. "$KIT_HOME"/
+./scripts/sync-agents.sh --target claude --out "$KIT_HOME" >/dev/null || {
+	echo "verify-image-claude: sync-agents.sh failed" >&2
+	exit 1
+}
 # Kit paths carry no spaces (the generator only emits [a-z0-9-] names), so a
 # plain word list is safe to hand to the in-image shell.
 kit_files="$(cd "$KIT_HOME" && find . -type f ! -name .DS_Store ! -path ./.claude/settings.json | sort | tr '\n' ' ')"

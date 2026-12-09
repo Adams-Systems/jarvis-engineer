@@ -188,10 +188,13 @@ check() {
 
 printf '== kit acceptance ==\n'
 
-# The kits' roles, rules and skills are generated from shared/; a hand edit or
-# a stale regeneration would ship content that no source describes.
-check "generated kit content matches shared/" 'IN SYNC' \
-	"$(./scripts/sync-agents.sh --check 2>&1 && echo 'IN SYNC')"
+GEN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/verify-kits-gen.XXXXXX")"
+trap 'rm -rf "$GEN_TMP"' EXIT
+
+# The kits' roles, rules and skills are generated from shared/ during image
+# builds; assert shared/ sources are valid and generate cleanly.
+check "shared/ sources are valid and generate cleanly" 'GENERATED_OK' \
+	"$(./scripts/sync-agents.sh --out "$GEN_TMP" 2>&1 && echo 'GENERATED_OK')"
 
 # claude_cases <kit> <inspect output> -- Claude Code family only.
 claude_cases() {
@@ -300,7 +303,7 @@ claude_cases() {
 codex_cases() {
 	local kit="$1" inspected="$2" text agents_md
 	text="$(spec_text "$kit")"
-	agents_md="$kit/files/home/.codex/AGENTS.md"
+	agents_md="$GEN_TMP/codex/.codex/AGENTS.md"
 
 	check "$kit builds as a v3 codex workload" \
 		'Schema: v3' "$inspected"
@@ -501,7 +504,7 @@ antigravity_cases() {
 
 	check "$kit generated rules are each within the $ANTIGRAVITY_RULE_BUDGET-byte cap" \
 		'WITHIN' \
-		"$(rules_dir="$kit/files/home/.gemini/config/rules"
+		"$(rules_dir="$GEN_TMP/antigravity/.gemini/config/rules"
 		   found=0; bad=""
 		   for f in "$rules_dir"/*.md; do
 		     [[ -f "$f" ]] || continue

@@ -69,13 +69,21 @@ done
 } >"$dir/$name.dockerfile"
 
 cp config.json "$dir/"
+cp -R shared "$dir/"
 
-# .dockerignore is the list of scripts the image installs.
+# .dockerignore is the list of scripts the image installs or runs at build time.
 sed -n 's|^!scripts/||p' .dockerignore | while IFS= read -r script; do
 	cp "scripts/$script" "$dir/scripts/"
 done
 
 cp -R "agent/$agent/files/home" "$dir/agent/$agent/files/"
+# Generated paths are built from shared/ inside the Dockerfile; strip any
+# leftover untracked ones so a stale host directory cannot reach the context.
+case "$agent" in
+claude) rm -rf "$dir/agent/$agent/files/home/ROLE.md" "$dir/agent/$agent/files/home/.claude/agents" "$dir/agent/$agent/files/home/.claude/rules" "$dir/agent/$agent/files/home/.claude/skills" ;;
+codex) rm -rf "$dir/agent/$agent/files/home/.codex" "$dir/agent/$agent/files/home/.agents" "$dir/agent/$agent/files/home/.jarvis" ;;
+antigravity) rm -rf "$dir/agent/$agent/files/home/.gemini" "$dir/agent/$agent/files/home/.jarvis" ;;
+esac
 find "$dir" -name .DS_Store -exec rm -f {} +
 
 echo "$dir"

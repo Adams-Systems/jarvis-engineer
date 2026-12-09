@@ -22,13 +22,20 @@ ROOT="$PWD"
 PROBE="$ROOT/shared/skills/review-routing/probe.sh"
 FILTER="${1:-}"
 
-KIT_SKILL=agent/claude/files/home/.claude/skills/review-routing
-CODEX_SKILL=agent/codex/files/home/.agents/skills/review-routing
-ANTIGRAVITY_SKILL=agent/antigravity/files/home/.gemini/config/skills/review-routing
 EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
 TEST_TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-review-routing.XXXXXX")"
 trap 'rm -rf "$TEST_TMP"' EXIT
+
+GEN_OUT="$TEST_TMP/generated"
+"$BASH" "$ROOT/scripts/sync-agents.sh" --out "$GEN_OUT" >/dev/null || {
+	echo "test-review-routing: sync-agents.sh --out failed" >&2
+	exit 1
+}
+
+KIT_SKILL="$GEN_OUT/claude/.claude/skills/review-routing"
+CODEX_SKILL="$GEN_OUT/codex/.agents/skills/review-routing"
+ANTIGRAVITY_SKILL="$GEN_OUT/antigravity/.gemini/config/skills/review-routing"
 
 # Keep the host's git configuration out of the fixtures.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -374,23 +381,23 @@ outside_a_repository_exits_2() {
 # docs-only change gets no reviewer, not "only the code scope".
 docs_only_gets_no_reviewer() {
 	local f
-	for f in shared/agents/reviewer.md \
-		agent/claude/files/home/.claude/agents/reviewer.md \
-		agent/codex/files/home/.codex/agents/jarvis-reviewer.toml \
-		agent/antigravity/files/home/.gemini/config/agents/reviewer.md; do
-		if [[ ! -f "$ROOT/$f" ]]; then
+	for f in "$ROOT/shared/agents/reviewer.md" \
+		"$GEN_OUT/claude/.claude/agents/reviewer.md" \
+		"$GEN_OUT/codex/.codex/agents/jarvis-reviewer.toml" \
+		"$GEN_OUT/antigravity/.gemini/config/agents/reviewer.md"; do
+		if [[ ! -f "$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1
 		fi
-		if grep -Fq 'only the code scope' "$ROOT/$f"; then
+		if grep -Fq 'only the code scope' "$f"; then
 			printf '%s still gives a docs-only change the code scope' "$f"
 			return 1
 		fi
-		if ! grep -Fq 'review-routing' "$ROOT/$f"; then
+		if ! grep -Fq 'review-routing' "$f"; then
 			printf '%s does not point at the review-routing skill' "$f"
 			return 1
 		fi
-		if ! grep -Fq 'no reviewer' "$ROOT/$f"; then
+		if ! grep -Fq 'no reviewer' "$f"; then
 			printf '%s does not say a docs-only change gets no reviewer' "$f"
 			return 1
 		fi
@@ -426,16 +433,16 @@ holds_no_routing_rules() {
 
 claude_delegation_points_at_review_workflow() {
 	local f
-	for f in shared/role/delegation.claude.md agent/claude/files/home/ROLE.md; do
-		if [[ ! -f "$ROOT/$f" ]]; then
+	for f in "$ROOT/shared/role/delegation.claude.md" "$GEN_OUT/claude/ROLE.md"; do
+		if [[ ! -f "$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1
 		fi
-		if grep -Fq 'jarvis-review.js' "$ROOT/$f"; then
+		if grep -Fq 'jarvis-review.js' "$f"; then
 			printf '%s references nonexistent jarvis-review.js' "$f"
 			return 1
 		fi
-		if ! grep -Fq '~/.claude/workflows/jarvis-review-workflow.js' "$ROOT/$f"; then
+		if ! grep -Fq '~/.claude/workflows/jarvis-review-workflow.js' "$f"; then
 			printf '%s does not reference ~/.claude/workflows/jarvis-review-workflow.js' "$f"
 			return 1
 		fi
@@ -444,8 +451,8 @@ claude_delegation_points_at_review_workflow() {
 
 generated_copies_are_executable() {
 	local f
-	for f in shared/skills/review-routing/probe.sh "$KIT_SKILL/probe.sh" "$CODEX_SKILL/probe.sh" "$ANTIGRAVITY_SKILL/probe.sh"; do
-		if [[ ! -x "$ROOT/$f" ]]; then
+	for f in "$ROOT/shared/skills/review-routing/probe.sh" "$KIT_SKILL/probe.sh" "$CODEX_SKILL/probe.sh" "$ANTIGRAVITY_SKILL/probe.sh"; do
+		if [[ ! -x "$f" ]]; then
 			printf '%s is missing or not executable' "$f"
 			return 1
 		fi

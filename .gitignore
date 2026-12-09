@@ -4,17 +4,19 @@ agent.log
 latest
 .mcp.json
 docs/
-# Generated/hand-owned Claude kit config. A user-global ignore of .claude
-# (common for agent tooling) would otherwise keep workflows and kit files out
-# of commits and break clean checkouts/CI.
+# Hand-owned Claude kit config. A user-global ignore of .claude (common for
+# agent tooling) would otherwise keep settings.json and workflows out of commits.
 !/agent/claude/files/home/.claude/
-# Generated Codex kit skills. A user-global ignore of .agents (common for
-# agent tooling) would otherwise keep them out of the commit and fail
-# sync-agents.sh --check in CI.
-!/agent/codex/files/home/.agents/
-# Generated Antigravity kit config. A user-global ignore of .gemini would
-# otherwise keep it out of the commit and fail sync-agents.sh --check in CI.
-!/agent/antigravity/files/home/.gemini/
+/agent/claude/files/home/.claude/*
+!/agent/claude/files/home/.claude/settings.json
+!/agent/claude/files/home/.claude/workflows/
+# Generated kit content (built from shared/ during image/kit builds).
+/agent/claude/files/home/ROLE.md
+/agent/codex/files/home/.codex/
+/agent/codex/files/home/.agents/
+/agent/codex/files/home/.jarvis/
+/agent/antigravity/files/home/.gemini/
+/agent/antigravity/files/home/.jarvis/
 /build/
 # Reports written by scripts/zap-api-scan.sh.
 /zap-reports/

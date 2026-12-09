@@ -19,7 +19,13 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
-KIT_HOME=agent/antigravity/files/home
+KIT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/verify-sandbox-antigravity.XXXXXX")"
+trap 'rm -rf "$KIT_HOME"' EXIT
+cp -R agent/antigravity/files/home/. "$KIT_HOME"/
+./scripts/sync-agents.sh --target antigravity --out "$KIT_HOME" >/dev/null || {
+	echo "verify-sandbox-antigravity: sync-agents.sh failed" >&2
+	exit 1
+}
 AGY=/home/agent/.local/bin/agy
 
 SANDBOX="${1:-}"

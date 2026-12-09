@@ -42,8 +42,7 @@ Makefile stops at parse time with `usage: make <verb> claude|codex|antigravity`.
   (`scripts/verify-image-claude.sh` / `scripts/verify-image-codex.sh` / `scripts/verify-image-antigravity.sh`)
 - `make verify-kits` — acceptance checks against every kit descriptor (`scripts/verify-kits.sh`); it
   stages and builds each kit through `sbx`, so it needs `docker` and `sbx`
-- `make sync` — regenerate all three kits' content from `shared/` (`scripts/sync-agents.sh`)
-- `make verify-sync` — generator tests, then fail if the committed kit content differs from `shared/`
+- `make verify-sync` — generator and review-routing tests, then validate `shared/` sources (`scripts/sync-agents.sh --validate`)
 - `make verify-make` — tests for the Makefile's agent dispatch (`scripts/test-make-dispatch.sh`); it
   uses `make -n` and stub `docker`/`sbx`, so it needs neither
 - `make verify-zap` — tests for `scripts/zap-api-scan.sh` (`scripts/test-zap-api-scan.sh`); stub
@@ -86,7 +85,7 @@ Running the verify scripts directly:
 - `./scripts/stage-kit.sh claude|codex|antigravity [out-root]` — assemble a kit's build context (default
   `build/kits/`) and print its directory; needs only bash and POSIX tools
 - `./scripts/test-stage-kit.sh` — its acceptance tests, same needs
-- `./scripts/sync-agents.sh [--check] [--root DIR]` — needs only bash and POSIX tools
+- `./scripts/sync-agents.sh [--check | --validate | --out DIR [--target claude|codex|antigravity]] [--root DIR]` — needs only bash and POSIX tools
 - `./scripts/test-sync-agents.sh [filter]` — the generator's acceptance tests, same needs
 - `./scripts/test-make-dispatch.sh` — the Makefile dispatch tests, needs only `make` and bash
 - `./scripts/test-jarvis-agy-deny-pg-writes.sh` — unit tests for the Antigravity Postgres PreToolUse hook, needs bash and `jq`
@@ -124,16 +123,12 @@ Running the verify scripts directly:
 - `./scripts/verify-sandbox-claude.sh <sandbox-name>` / `./scripts/verify-sandbox-codex.sh <sandbox-name>` /
   `./scripts/verify-sandbox-antigravity.sh <sandbox-name>` — need a live `sbx` sandbox and `sbx exec`
 
-`.dockerignore` excludes `scripts/` and then re-includes only the scripts the images install
-(`install-agent-skills.sh`, `install-claude-plugins.sh`, `install-mcp-packages.sh`, `restore-claude-plugins.sh`, `jarvis-statusline.sh`,
+`.dockerignore` excludes `scripts/` and then re-includes only the scripts the images install or run at build time
+(`install-agent-skills.sh`, `install-claude-plugins.sh`, `install-mcp-packages.sh`, `restore-claude-plugins.sh`, `sync-agents.sh`, `jarvis-statusline.sh`,
 `trust-codex-hooks.js`, `jarvis-agy-deny-pg-writes.sh`, `zap-api-scan.sh`); a new script the `Dockerfile` `COPY`s fails the build with "not found" until it
 is listed there too. `scripts/stage-kit.sh` reads the same list to decide which scripts go into a
 staged kit, so it is the one place to add one. `**/.DS_Store` is excluded because the images `COPY`
-the kit homes.
-
-Under macOS Seatbelt sandboxes (such as Claude Code's), writes into `agent/claude/files/home/.claude/`
-are denied, so `make sync` has to run outside the sandbox; the generator exits 2 (it used to report
-success) when it cannot write a kit path.
+the kit homes, and any leftover generated paths under `agent/*/files/home/` are ignored.
 
 `.env` (git-ignored) holds `MYSQL_HOST`/`MYSQL_PORT`/`MYSQL_USER`/`MYSQL_PASS`. `POSTGRES_MCP_CONNECTION_STRING` (a
 `postgresql://` URI with `host.docker.internal` as the host, for a read-only role) enables the
@@ -254,9 +249,14 @@ The `common` stage installs, as root:
 
 The `claude` stage adds:
 
-- `agent/claude/files/home/` copied into `/home/agent` (uid 1000), first, so the plugin install
-  merges its keys into the kit's `settings.json`. A v3 kit has no `files/home` injection; sbx keeps
-  the image's home on create, so the image carries the kit content
+- hand-owned `agent/claude/files/home/` files (`.jarvis-role`, `.claude/settings.json`,
+  `.claude/workflows/`) copied into `/home/agent` (uid 1000), first, so the plugin install
+  merges its keys into the kit's `settings.json`. Generated kit content (`ROLE.md`,
+  `.claude/agents`, `.claude/rules`, `.claude/skills`) is built from `shared/` in the
+  `claude-generated` stage via `scripts/sync-agents.sh --target claude --out /out` and merged into
+  `/home/agent` after plugins and third-party skills so `shared/` edits keep those download layers
+  cached. A v3 kit has no `files/home` injection; sbx keeps the image's home on create, so the
+  image carries the kit content
 - `CMD ["--append-system-prompt-file", "/home/agent/ROLE.md"]`, appended to the base's
   `claude --dangerously-skip-permissions` entrypoint (sbx v0.51.0 ignored a lifecycle `interactive`
   tail)
@@ -289,9 +289,10 @@ survive a fresh sandbox" is the real bar.
 
 ### Codex target
 
-The `codex` stage copies `agent/codex/files/home/` into `/home/agent`, then adds
-`scripts/install-agent-skills.sh codex` (third-party skills into `~/.agents/skills`, see below) and
-`scripts/trust-codex-hooks.js`, installed as `/usr/local/bin/trust-codex-hooks`, and ends with
+The `codex` stage copies hand-owned `agent/codex/files/home/` into `/home/agent`, then adds
+`scripts/install-agent-skills.sh codex` (third-party skills into `~/.agents/skills`, see below),
+`scripts/trust-codex-hooks.js` installed as `/usr/local/bin/trust-codex-hooks`, and the generated
+Codex kit content from `codex-generated` (`sync-agents.sh --target codex --out /out`), and ends with
 `CMD ["--model", "gpt-5.6-terra"]` after the base's `codex --dangerously-bypass-approvals-and-sandbox`
 entrypoint. Codex runs a hook only after its exact definition is trusted (a per-handler hash under
 `[hooks.state]` in `~/.codex/config.toml`), and the kit's install hook rewrites that file per sandbox. The helper asks the installed
@@ -305,9 +306,11 @@ after use, so a server that ignores SIGTERM cannot hang sandbox startup. Nothing
 
 ### Antigravity target
 
-The `antigravity` stage copies `agent/antigravity/files/home/` into `/home/agent`, installs
+The `antigravity` stage copies hand-owned `agent/antigravity/files/home/` into `/home/agent`, installs
 `scripts/jarvis-agy-deny-pg-writes.sh` as `/usr/local/bin/jarvis-agy-deny-pg-writes`, runs
 `scripts/install-agent-skills.sh antigravity` (third-party skills into `~/.gemini/config/skills`),
+copies the generated Antigravity kit content from `antigravity-generated`
+(`sync-agents.sh --target antigravity --out /out`),
 and ends with `CMD ["agy", "--dangerously-skip-permissions", "--agent", "jarvis-engineer"]` (because
 the base's `ENTRYPOINT` is `["tini", "--"]`, Spike S1). Build-time assertions verify the
 `antigravity-cli` ai-memory hook bundle, `agy --version`, baked agents/rules readability, and that
@@ -354,7 +357,7 @@ How sbx runs a local v3 kit shapes the layout. It builds the kit itself, from th
 the whole build context, only with a `docker-container` buildx builder, and a recipe there cannot be
 `FROM` a locally built image. So `scripts/stage-kit.sh` assembles `build/kits/jarvis-engineer/`:
 the descriptor, the `Dockerfile` plus a final `FROM claude` as `jarvis-engineer.dockerfile`,
-`config.json`, the scripts `.dockerignore` re-includes, `agent/claude/files/home/` and the other
+`config.json`, `shared/`, the scripts `.dockerignore` re-includes, `agent/claude/files/home/` (hand-owned files) and the other
 files beside the descriptor. The descriptor's `agent` arg passes `AGENT` to the recipe. sbx takes
 the agent name from the staged directory's name, and caches a built kit by its source hash. Pass
 the kit as the first positional argument of `sbx create`; `--kit` is for mixins only.
@@ -555,17 +558,20 @@ background `serve`, readiness poll, and git credential helper.
 ### Source of truth (`shared/`)
 
 `shared/` is the hand-edited source for all three kits' content; `scripts/sync-agents.sh` generates
-`agent/claude/files/home/{ROLE.md,.claude/agents,.claude/rules,.claude/skills}`,
-`agent/codex/files/home/{.codex/AGENTS.md,.codex/agents,.agents/skills,.jarvis/rules}`, and
-`agent/antigravity/files/home/{.gemini/config/agents,.gemini/config/rules,.gemini/config/skills,.jarvis/rules}` from it.
-Those paths are generated and committed — never hand-edit them. Edit `shared/`, run `make sync`,
-and commit both. CI runs `sync-agents.sh --check`, which regenerates into a temp dir and fails on
-any extra, missing or changed file in the owned paths. Everything else in a kit (the descriptor,
+`{ROLE.md,.claude/agents,.claude/rules,.claude/skills}` for Claude,
+`{.codex/AGENTS.md,.codex/agents,.agents/skills,.jarvis/rules}` for Codex, and
+`{.gemini/config/agents,.gemini/config/rules,.gemini/config/skills,.jarvis/rules}` for Antigravity
+into `/home/agent` during image builds (`Dockerfile` `*-generated` stages). Those generated trees are
+not committed to git (gitignored and excluded by `.dockerignore`). CI runs `sync-agents.sh --validate`
+and `test-sync-agents.sh` to validate `shared/` sources and generator behavior, while `verify-image-*.sh`
+and `verify-sandbox-*.sh` generate into a temp dir with `sync-agents.sh --target <agent> --out` to
+compare against the built image or running sandbox. Everything else in a kit (the descriptor,
 `claude-context.md`, `.jarvis-role`, `.claude/settings.json`, `.claude/workflows/`) is hand-owned
-and never touched.
+and committed in git.
 
-The repo `.gitignore` negates `/agent/codex/files/home/.agents/`: a user-global ignore of `.agents`
-would otherwise keep the generated Codex skills out of the commit and fail `--check` in CI.
+The repo `.gitignore` negates `!/agent/claude/files/home/.claude/` (with `/agent/claude/files/home/.claude/*`
+ignored except `settings.json` and `workflows/`): a user-global ignore of `.claude` would otherwise hide
+the hand-owned Claude files from git.
 
 - `shared/role/ROLE.md` (target-neutral core) + `shared/role/delegation.claude.md` are
   concatenated, with one blank line between them, into `ROLE.md`.
@@ -629,8 +635,8 @@ the targets differ):
    that no registration runs at startup (those are install hooks),
    that no credential value is written into a descriptor or the `Dockerfile`, the 24 KB rule cap
    and `jarvis-pg-readonly` hook on Antigravity, the shared-block
-   drift check, cross-family volume/chown/bind/readiness invariants, and that the generated kit
-   content matches `shared/` (`sync-agents.sh --check`).
+   drift check, cross-family volume/chown/bind/readiness invariants, and that `shared/` sources
+   are valid and generate within budgets (`sync-agents.sh --out`).
 3. `verify-sandbox-claude.sh` — live checks against a running sandbox (`sbx exec ... `), for the things
    only observable at runtime: whether the MySQL tunnel actually reaches a real MySQL server (not
    just a stub), whether plugin/MCP/`statusLine` state survives the startup steps rewriting

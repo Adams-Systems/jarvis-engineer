@@ -7,14 +7,25 @@ latest
 .env
 docs
 scripts
-# ...except the scripts the image itself installs.
+# ...except the scripts the image itself installs or runs at build time.
 !scripts/install-agent-skills.sh
 !scripts/install-claude-plugins.sh
 !scripts/install-mcp-packages.sh
 !scripts/restore-claude-plugins.sh
+!scripts/sync-agents.sh
 !scripts/jarvis-agy-deny-pg-writes.sh
 !scripts/jarvis-statusline.sh
 !scripts/trust-codex-hooks.js
 !scripts/zap-api-scan.sh
 config
 **/.DS_Store
+# Generated paths are never read from the host (built from shared/ in the Dockerfile).
+agent/claude/files/home/ROLE.md
+agent/claude/files/home/.claude/agents
+agent/claude/files/home/.claude/rules
+agent/claude/files/home/.claude/skills
+agent/codex/files/home/.codex
+agent/codex/files/home/.agents
+agent/codex/files/home/.jarvis
+agent/antigravity/files/home/.gemini
+agent/antigravity/files/home/.jarvis

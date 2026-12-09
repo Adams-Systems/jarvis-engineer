@@ -18,7 +18,13 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
-KIT_HOME=agent/codex/files/home
+KIT_HOME="$(mktemp -d "${TMPDIR:-/tmp}/verify-sandbox-codex.XXXXXX")"
+trap 'rm -rf "$KIT_HOME"' EXIT
+cp -R agent/codex/files/home/. "$KIT_HOME"/
+./scripts/sync-agents.sh --target codex --out "$KIT_HOME" >/dev/null || {
+	echo "verify-sandbox-codex: sync-agents.sh failed" >&2
+	exit 1
+}
 CODEX=/usr/local/bin/codex
 
 SANDBOX="${1:-}"

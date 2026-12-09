@@ -40,7 +40,7 @@ SANDBOX ?= $(SANDBOX_$(AGENT))
 KIT_DIR     := ./build/kits/$(KIT_NAME_$(AGENT))
 KIT_BUILDER := kit-builder
 
-.PHONY: help claude codex antigravity build template verify-image sandbox verify-sandbox sync verify verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits clean
+.PHONY: help claude codex antigravity build template verify-image sandbox verify-sandbox verify verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits clean
 
 ## help: list the targets
 help:
@@ -74,19 +74,15 @@ sandbox:
 	BUILDX_BUILDER=$(KIT_BUILDER) sbx create --name $(SANDBOX) --env-file .env $(KIT_DIR) .
 	./scripts/verify-sandbox-$(AGENT).sh $(SANDBOX)
 
-## sync: regenerate the kit content of agent/claude/, agent/codex/, and agent/antigravity/ from shared/
-sync:
-	./scripts/sync-agents.sh
-
 ## verify: static checks (sync, dispatch, workflows, zap script, launcher, antigravity hooks, kits, all images). Use verify-sandbox <agent> for the live ones.
 verify: verify-sync verify-make verify-workflows verify-zap verify-launcher verify-agy-hooks verify-kits
 	for agent in $(AGENTS); do $(MAKE) verify-image $$agent || exit 1; done
 
-## verify-sync: generator and review-routing tests, then fail if the committed kit content drifted from shared/
+## verify-sync: generator and review-routing tests, then validate shared/ sources
 verify-sync:
 	./scripts/test-sync-agents.sh
 	./scripts/test-review-routing.sh
-	./scripts/sync-agents.sh --check
+	./scripts/sync-agents.sh --validate
 
 ## verify-make: tests for the Makefile's agent dispatch
 verify-make:
