@@ -413,20 +413,14 @@ _check_no_routing_rules() {
 
 holds_no_routing_rules() {
 	local f
-	for f in shared/role/delegation.claude.md shared/role/delegation.antigravity.md shared/agents/reviewer.md; do
+	for f in shared/role/delegation.claude.md shared/role/delegation.antigravity.md shared/agents/reviewer.md \
+		agent/claude/files/home/.claude/workflows/jarvis-coder-workflow.js \
+		agent/claude/files/home/.claude/workflows/jarvis-review-workflow.js; do
 		if [[ ! -f "$ROOT/$f" ]]; then
 			printf 'missing %s' "$f"
 			return 1
 		fi
 		_check_no_routing_rules "$f" || return 1
-	done
-	# Workflow files are supplied by the plugin and no longer bundled in git;
-	# check them when present locally.
-	for f in agent/claude/files/home/.claude/workflows/jarvis-coder-workflow.js \
-		agent/claude/files/home/.claude/workflows/jarvis-review-workflow.js; do
-		if [[ -f "$ROOT/$f" ]]; then
-			_check_no_routing_rules "$f" || return 1
-		fi
 	done
 }
 
