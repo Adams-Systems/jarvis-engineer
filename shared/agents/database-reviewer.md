@@ -41,7 +41,7 @@ Exception: report a CRITICAL or HIGH defect outside your scope only if the `Revi
      - `migrations-and-ddl.md` for any migration or schema-alteration change.
      - `queries-and-transactions.md` for any SQL query, query builder, ORM call, or transaction change.
      - `catalog-inspection.md` when querying a read-only database MCP server.
-   - For deeper engine-specific guidance, also consult the `mysql` skill (for MySQL/InnoDB) or `postgresql-code-review` and `postgresql-optimization` (only when PostgreSQL is in use).
+   - For deeper engine-specific guidance, also consult the `mysql` skill (for MySQL/InnoDB) or the PostgreSQL skills (`postgres-migrations`, `postgres-query-tuning`, `postgres-schema-design`, `postgres-operations`, `postgres-testing`, `postgresql-code-review`, `postgresql-optimization`) matching the change (only when PostgreSQL is in use).
 3. **Inspect the current schema and catalog before judging any change (mandatory — never review SQL or DDL in isolation)**:
    - For every table touched by a query, ORM call, or DDL statement in the diff, inspect its **current schema, columns, constraints, and complete list of existing indexes** from the repository's schema files, migration history, or ORM models.
    - When a read-only database MCP server is available (`mcp__mysql__mysql_query` for MySQL, `mcp__postgres__postgres_mcp_query` for PostgreSQL), run read-only catalog queries from `catalog-inspection.md` to verify **total existing index count, redundant or unused indexes, approximate row count and table/index sizes, constraints, and `EXPLAIN` plans** (SELECT-only; never execute any write statement or `EXPLAIN ANALYZE` on mutating statements).

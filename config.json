@@ -13,7 +13,13 @@
     "@microsoft/postgres-mcp@0.3.0"
   ],
   "skills": [
-    "security-audit@cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8"
+    "security-audit@cloudflare/security-audit-skill#c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+    "postgres-migrations@postgres-ai/postgresai#c1b3633aa2842845cc7fe89ef1c6f85308a2e42f",
+    "postgres-query-tuning@postgres-ai/postgresai#c1b3633aa2842845cc7fe89ef1c6f85308a2e42f",
+    "postgres-schema-design@postgres-ai/postgresai#c1b3633aa2842845cc7fe89ef1c6f85308a2e42f",
+    "postgres-operations@postgres-ai/postgresai#c1b3633aa2842845cc7fe89ef1c6f85308a2e42f",
+    "postgres-testing@postgres-ai/postgresai#c1b3633aa2842845cc7fe89ef1c6f85308a2e42f",
+    "postgres-hacking@postgres-ai/postgresai#c1b3633aa2842845cc7fe89ef1c6f85308a2e42f"
   ],
   "plugins": [
     "superpowers@claude-plugins-official",
