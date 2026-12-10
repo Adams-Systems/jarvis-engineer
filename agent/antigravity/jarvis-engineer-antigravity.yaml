@@ -73,6 +73,8 @@ capabilities:
                 - registry-1.docker.io
                 - auth.docker.io
                 - production.cloudflare.docker.com
+                # --- atlassian remote MCP -------------------------------------
+                - mcp.atlassian.com
 
     # --- from sbx/antigravity-kit ---------------------------------------------
     - type: com.docker.sandbox/credential@1
@@ -197,6 +199,53 @@ capabilities:
               user: agent
               description: Register the read-only Postgres PreToolUse hook in hooks.json
 
+            # --- atlassian ----------------------------------------------------
+            # Official Atlassian Remote MCP Server (Jira, Confluence, Bitbucket
+            # Cloud). Supply ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN (use a
+            # read-only scoped token) via --env-file .env. Credentials are read
+            # from the process environment inside node (never passed in argv)
+            # and mcp_config.json is written with mode 0600.
+            - command:
+                - "sh"
+                - "-c"
+                - |
+                  if [ -z "$ATLASSIAN_EMAIL" ] || [ -z "$ATLASSIAN_API_TOKEN" ]; then
+                    echo "atlassian: ATLASSIAN_EMAIL or ATLASSIAN_API_TOKEN unset, skipping registration (pass --env-file)" >&2
+                    exit 0
+                  fi
+                  mkdir -p /home/agent/.gemini/config
+                  if ! node -e '
+                    const fs = require("fs");
+                    const cfgPath = "/home/agent/.gemini/config/mcp_config.json";
+                    const tmpPath = cfgPath + ".tmp";
+                    let cfg = { mcpServers: {} };
+                    if (fs.existsSync(cfgPath)) {
+                      const raw = fs.readFileSync(cfgPath, "utf8").trim();
+                      if (raw) cfg = JSON.parse(raw);
+                    }
+                    cfg.mcpServers = cfg.mcpServers || {};
+                    const basic = Buffer.from(
+                      process.env.ATLASSIAN_EMAIL + ":" + process.env.ATLASSIAN_API_TOKEN,
+                      "utf8"
+                    ).toString("base64");
+                    cfg.mcpServers.atlassian = {
+                      serverUrl: "https://mcp.atlassian.com/v2/mcp",
+                      headers: {
+                        Authorization: "Basic " + basic
+                      }
+                    };
+                    fs.writeFileSync(tmpPath, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
+                    fs.chmodSync(tmpPath, 0o600);
+                    fs.renameSync(tmpPath, cfgPath);
+                  '; then
+                    rm -f /home/agent/.gemini/config/mcp_config.json.tmp
+                    echo "atlassian: MCP registration failed" >&2
+                  fi
+                  exit 0
+              env: [ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN]
+              user: agent
+              description: Register the Atlassian Remote MCP server (Jira, Confluence, Bitbucket) with Antigravity
+
             # --- postgres -----------------------------------------------------
             # Microsoft's postgres-mcp. Reads POSTGRES_MCP_CONNECTION_STRING
             # from the sandbox process environment (never written into
@@ -212,6 +261,7 @@ capabilities:
                     echo "postgres: POSTGRES_MCP_CONNECTION_STRING unset, skipping registration (pass --env-file)" >&2
                     exit 0
                   fi
+                  umask 077
                   mkdir -p /home/agent/.gemini/config
                   [ -s "$CONFIG" ] || printf '{"mcpServers":{}}\n' > "$CONFIG"
                   tmp="${CONFIG}.tmp"
@@ -242,6 +292,7 @@ capabilities:
                     echo "mysql: MYSQL_USER unset, skipping registration (pass --env-file)" >&2
                     exit 0
                   fi
+                  umask 077
                   mkdir -p /home/agent/.gemini/config
                   [ -s "$CONFIG" ] || printf '{"mcpServers":{}}\n' > "$CONFIG"
                   tmp="${CONFIG}.tmp"
@@ -279,6 +330,7 @@ capabilities:
                 - "-c"
                 - |
                   [ -n "$MCP_GATEWAY_URL" ] || exit 0
+                  umask 077
                   mkdir -p /home/agent/.gemini/config
                   cfg=/home/agent/.gemini/config/mcp_config.json
                   [ -s "$cfg" ] || printf '{"mcpServers":{}}\n' > "$cfg"

@@ -72,7 +72,7 @@ undeclared_env() {
 	awk '
 	function flush(   n, i, v, missing) {
 		if (!inhook) return
-		n = split("MYSQL_USER POSTGRES_MCP_CONNECTION_STRING GOPRIVATE GOPRIVATE_GIT_TOKEN AI_MEMORY_DATA_DIR AI_MEMORY_AUTH_TOKEN", vars, " ")
+		n = split("MYSQL_USER POSTGRES_MCP_CONNECTION_STRING ATLASSIAN_EMAIL ATLASSIAN_API_TOKEN GOPRIVATE GOPRIVATE_GIT_TOKEN AI_MEMORY_DATA_DIR AI_MEMORY_AUTH_TOKEN", vars, " ")
 		for (i = 1; i <= n; i++) {
 			v = vars[i]
 			if (index(body, "$" v) || index(body, "${" v) || \
@@ -104,7 +104,7 @@ startup_registrations() {
 	awk '
 	/^        startup:/ { on = 1; next }
 	/^        (install|files):/ || /^    - type:/ { on = 0 }
-	on && $0 !~ /^[[:space:]]*#/ && /install-mcp|install-hooks|mcp add|mcp remove|restore-claude-plugins|jarvis-statusline --install|trust-codex-hooks|mcp_servers\.(mysql|postgres)|mcpServers\.(mysql|postgres)|jarvis-pg-readonly|jarvis-agy-deny-pg-writes/ {
+	on && $0 !~ /^[[:space:]]*#/ && /install-mcp|install-hooks|mcp add|mcp remove|restore-claude-plugins|jarvis-statusline --install|trust-codex-hooks|mcp_servers\.(mysql|postgres)|mcpServers\.(mysql|postgres|atlassian)|jarvis-pg-readonly|jarvis-agy-deny-pg-writes/ {
 		if ($0 ~ /mcp-gateway/) next
 		print "STARTUP:" $0; found = 1
 	}
@@ -422,11 +422,11 @@ antigravity_cases() {
 	check "$kit builds as a v3 antigravity workload" \
 		'Schema: v3' "$inspected"
 
-	# 3 volume chowns + 1 restated settings hook + 6 jarvis-engineer install
-	# steps (init, ai-memory mcp/hooks, jarvis-pg-readonly, postgres, mysql)
+	# 3 volume chowns + 1 restated settings hook + 7 jarvis-engineer install
+	# steps (init, ai-memory mcp/hooks, jarvis-pg-readonly, atlassian, postgres, mysql)
 	# and 2 restated startup hooks + 5 jarvis-engineer startup steps.
 	check "$kit declares the antigravity hooks and its own" \
-		'10 install, 7 startup' "$inspected"
+		'11 install, 7 startup' "$inspected"
 
 	check "$kit launches with the jarvis-engineer agent" \
 		'--agent jarvis-engineer' "$inspected"
@@ -497,6 +497,17 @@ antigravity_cases() {
 	check "$kit writes no postgres connection string value into config" \
 		'CLEAN' \
 		"$(grep -qE '"POSTGRES_MCP_CONNECTION_STRING"[[:space:]]*:' "$(descriptor "$kit")" && echo LEAKED || echo CLEAN)"
+
+	check "$kit allows mcp.atlassian.com for Atlassian Remote MCP" \
+		'ALLOWED' \
+		"$(allows "$kit" mcp.atlassian.com && echo ALLOWED || echo MISSING)"
+
+	check "$kit registers the Atlassian Remote MCP server" \
+		'https://mcp.atlassian.com/v2/mcp' "$text"
+
+	check "$kit declares no hardcoded Atlassian credential values" \
+		'CLEAN' \
+		"$(grep -qE '"ATLASSIAN_(EMAIL|API_TOKEN)"[[:space:]]*:' "$(descriptor "$kit")" && echo LEAKED || echo CLEAN)"
 
 	check "$kit ships a role label" \
 		'PRESENT' \

@@ -132,7 +132,10 @@ the kit homes, and any leftover generated paths under `agent/*/files/home/` are 
 
 `.env` (git-ignored) holds `MYSQL_HOST`/`MYSQL_PORT`/`MYSQL_USER`/`MYSQL_PASS`. `POSTGRES_MCP_CONNECTION_STRING` (a
 `postgresql://` URI with `host.docker.internal` as the host, for a read-only role) enables the
-Postgres MCP server; without it that startup step warns and skips. For private Go
+Postgres MCP server; without it that startup step warns and skips. On Antigravity, `ATLASSIAN_EMAIL`
+and `ATLASSIAN_API_TOKEN` (a read-only scoped Atlassian personal API token) enable the official
+Atlassian Remote MCP Server (`https://mcp.atlassian.com/v2/mcp`) for Jira, Confluence, and Bitbucket
+Cloud; without both variables that install hook warns and skips. For private Go
 modules it can also hold `GOPRIVATE` (and `GONOSUMDB`/`GOFLAGS` if needed) and `GOPRIVATE_GIT_TOKEN`
 (a GitHub token); a startup step then registers a git credential helper that reads the token from the
 environment, so the token is never written to `~/.gitconfig`. It is only ever
@@ -549,9 +552,11 @@ Install hooks: the three volume chowns, `SBX_CRED_GOOGLE_MODE` -> `~/.gemini/ant
 `antigravity-cli` natively), `jarvis-pg-readonly` `PreToolUse` hook merged under its own top-level
 group in `~/.gemini/config/hooks.json` invoking `/usr/local/bin/jarvis-agy-deny-pg-writes` for
 `.*postgres_mcp_(modify|bulk_load_csv|add_connection).*` (Spike S6: camelCase stdin JSON, strict
-`{"decision":"allow|deny"}` stdout, fails closed on invalid JSON), and conditional `postgres`
-(`--no-telemetry`) and `mysql` (`ALLOW_*_OPERATION=false`) entries in
-`~/.gemini/config/mcp_config.json` with zero secret values written to disk (Spike S5). Startup
+`{"decision":"allow|deny"}` stdout, fails closed on invalid JSON), and conditional `atlassian`
+(`https://mcp.atlassian.com/v2/mcp` with Basic Auth computed from `ATLASSIAN_EMAIL`/`ATLASSIAN_API_TOKEN`
+inside `node`, never in argv, writing `mcp_config.json` mode `0600`), `postgres`
+(`--no-telemetry`), and `mysql` (`ALLOW_*_OPERATION=false`) entries in
+`~/.gemini/config/mcp_config.json` (zero MySQL/Postgres secret values written to disk; Spike S5). Startup
 hooks: upstream `apt-get update` + `mcp-gateway`, then the shared serve lock cleanup, `ai-memory init`,
 background `serve`, readiness poll, and git credential helper.
 

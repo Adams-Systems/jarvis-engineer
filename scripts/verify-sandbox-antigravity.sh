@@ -178,6 +178,16 @@ else
 	printf 'skip postgres registration case: POSTGRES_MCP_CONNECTION_STRING not set in the sandbox\n'
 fi
 
+if sbx exec "$SANDBOX" -- sh -c '[ -n "$ATLASSIAN_EMAIL" ] && [ -n "$ATLASSIAN_API_TOKEN" ]' >/dev/null 2>&1; then
+	check 'mcp_config.json registers the Atlassian Remote MCP server with Basic auth and mode 0600' \
+		'ATLASSIAN_OK' \
+		'jq -e ".mcpServers.atlassian.serverUrl == \"https://mcp.atlassian.com/v2/mcp\" and (.mcpServers.atlassian.headers.Authorization | startswith(\"Basic \"))" /home/agent/.gemini/config/mcp_config.json >/dev/null &&
+		 [ "$(stat -c %a /home/agent/.gemini/config/mcp_config.json)" = "600" ] &&
+		 echo ATLASSIAN_OK'
+else
+	printf 'skip atlassian registration case: ATLASSIAN_EMAIL or ATLASSIAN_API_TOKEN not set in the sandbox\n'
+fi
+
 check 'credential keys and values are absent from mcp_config.json' \
 	'CLEAN' \
 	'cfg=/home/agent/.gemini/config/mcp_config.json
