@@ -173,9 +173,9 @@ check 'agent can initialise a data directory' \
 # did not install fails here rather than a list hardcoded in this script going
 # stale. The name is the spec minus its version (the last `@` that is not the scope).
 while IFS= read -r name; do
-	check "mcp server $name is installed under the npm prefix" \
-		"$name" \
-		"ls -d /usr/local/share/npm-global/lib/node_modules/$name"
+	check "mcp server $name is installed under the global npm root" \
+		'INSTALLED' \
+		"root=\"\$(npm root -g)\" && [ -n \"\$root\" ] && [ -d \"\$root/$name\" ] && echo INSTALLED"
 done < <(jq -r '.mcpServers[] | if (ltrimstr("@") | contains("@")) then sub("@[^@]*$"; "") else . end' "$CONFIG")
 
 # postgres-mcp needs Node 22+; an older base would install it and fail at start.
@@ -209,11 +209,11 @@ check 'kit settings survive the plugin install' \
 	'node -e "console.log(JSON.stringify(require(\"/home/agent/.claude/settings.json\").attribution))"'
 
 check_config 'agent launches with bypassed permissions' \
-	'[claude --dangerously-skip-permissions]' \
-	'{{.Config.Entrypoint}}'
+	'[claude] [--dangerously-skip-permissions --append-system-prompt-file /home/agent/ROLE.md]' \
+	'{{.Config.Entrypoint}} {{.Config.Cmd}}'
 
 check_config 'agent launch appends the role prompt' \
-	'[--append-system-prompt-file /home/agent/ROLE.md]' \
+	'--append-system-prompt-file /home/agent/ROLE.md' \
 	'{{.Config.Cmd}}'
 
 # The published kit's descriptor is what agent/claude/jarvis-engineer.yaml is
@@ -280,13 +280,20 @@ for plugin in "${plugins[@]}"; do
 		"claude plugin list --json | grep -A3 \"$plugin\""
 done
 
-# Counted, not just grepped for absence: `grep -c false` on an empty plugin list
-# also reports 0, so it would pass against an image with no plugins at all.
+# Parsed as JSON against config.json rather than grepped line-by-line: newer
+# Claude Code releases include additional built-in plugins in `plugin list --json`.
+# Every configured plugin must be enabled and none disabled; built-in plugins
+# outside config.json are ignored.
 check 'every configured plugin is enabled and none disabled' \
 	"enabled=${#plugins[@]} disabled=0" \
-	'e=$(claude plugin list --json | grep -c "\"enabled\": true");
-	 d=$(claude plugin list --json | grep -c "\"enabled\": false");
-	 echo "enabled=$e disabled=$d"'
+	'claude plugin list --json | node -e "
+	  const cfg = require(\"/usr/local/share/jarvis-engineer/config.json\").plugins;
+	  const list = JSON.parse(require(\"fs\").readFileSync(0, \"utf8\"));
+	  const byId = new Map(list.map(p => [p.id, p]));
+	  const enabled = cfg.filter(id => byId.get(id)?.enabled === true).length;
+	  const disabled = cfg.filter(id => byId.get(id)?.enabled === false).length;
+	  console.log(\"enabled=\" + enabled + \" disabled=\" + disabled);
+	"'
 
 # `plugin install` writes absolute installPaths. Installing as root would record
 # /root/.claude/... -- unreadable at uid 1000, exactly the trap mise fell into.
@@ -351,9 +358,14 @@ check 'restore-claude-plugins re-enables plugins after settings are replaced' \
 	"enabled=${#plugins[@]} disabled=0" \
 	'printf "%s" "{\"model\":\"opus\"}" >~/.claude/settings.json;
 	 restore-claude-plugins >/dev/null 2>&1;
-	 e=$(claude plugin list --json | grep -c "\"enabled\": true");
-	 d=$(claude plugin list --json | grep -c "\"enabled\": false");
-	 echo "enabled=$e disabled=$d"'
+	 claude plugin list --json | node -e "
+	   const cfg = require(\"/usr/local/share/jarvis-engineer/config.json\").plugins;
+	   const list = JSON.parse(require(\"fs\").readFileSync(0, \"utf8\"));
+	   const byId = new Map(list.map(p => [p.id, p]));
+	   const enabled = cfg.filter(id => byId.get(id)?.enabled === true).length;
+	   const disabled = cfg.filter(id => byId.get(id)?.enabled === false).length;
+	   console.log(\"enabled=\" + enabled + \" disabled=\" + disabled);
+	 "'
 
 # ai-memory's hooks land in the same file, and sbx's own permissions/model
 # entries are what make the sandbox usable at all -- neither may be dropped.

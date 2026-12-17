@@ -38,8 +38,8 @@ ARG AGENT=missing
 # and /home/agent/.local/bin/agy), pinned by index digest. Its descriptor is
 # not inherited, so agent/antigravity/jarvis-engineer-antigravity.yaml restates
 # the capabilities it needs.
-FROM docker.io/docker/sbx-kit-claude:2.1.314@sha256:5698d4430c206770c1243c7ac08a504133b0c31b2ae6ef002efb46653b156b76 AS base-claude
-FROM docker.io/docker/sbx-kit-codex:0.166.0@sha256:179f79321d55be5c826e0aa4531f2389193bcc3f5785ca1c8ddef95d995e7d0c AS base-codex
+FROM docker.io/sbx/claude:2.1.341@sha256:de4f850d383f28b2657106e45e7f422122493d90e1db3d659a215b220c015eea AS base-claude
+FROM docker.io/sbx/codex:0.175.0@sha256:913bbf98775b83ddddeef42f1270c4f5761875f5d970c031cbbf1e6ecae6ab6f AS base-codex
 FROM docker.io/sbx/antigravity-image:latest@sha256:d547374ee20917275e9991d05a68d0a2fe9898f801a15c0147394af4997d5839 AS base-antigravity
 
 FROM base-claude AS base-missing
@@ -127,6 +127,16 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 ENV CGO_ENABLED=1
 
+# Newer DHI-based sandbox kits (sbx/claude >= 2.1.317, sbx/codex >= 0.166.0)
+# dropped preinstalled Node/npm in favor of installing toolchains from the
+# configured DHI apt repo (dhi.io/deb/debian/main). Ensure node and npm are
+# present for install-mcp-packages, install-agent-skills, and kit scripts.
+RUN if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends nodejs-24 npm \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # Install the pinned Go into /usr/local/go, which the base PATH already lists
 # ahead of /usr/bin, and repoint the base's /usr/bin/go and gofmt links so a
 # PATH that skips /usr/local/go/bin (su, cron, scripts) gets the same Go.
@@ -166,6 +176,7 @@ RUN su agent -s /bin/sh -c 'ai-memory --version' | grep -q "ai-memory ${AI_MEMOR
   && golangci-lint version | grep -q "version ${GOLANGCI_LINT_VERSION}" \
   && su agent -s /bin/sh -c 'go version' | grep -q "go version go${GO_VERSION} " \
   && su agent -s /bin/sh -c 'command -v gcc && go env CGO_ENABLED' | grep -qx 1 \
+  && su agent -s /bin/sh -c 'command -v node >/dev/null && command -v npm >/dev/null' \
   && su agent -s /bin/sh -c 'for t in govulncheck gotestsum dlv mockgen swag goimports; do command -v "$t" >/dev/null || exit 1; done' \
   && command -v dockerd >/dev/null \
   && id -nG agent | grep -qw docker
@@ -318,11 +329,11 @@ RUN su agent -s /bin/sh -c 'test -x /usr/local/share/ai-memory/hooks/claude-code
 
 USER agent
 
-# sbx launches the agent as the image's Entrypoint + Cmd. The Entrypoint comes
-# from the base (`claude --dangerously-skip-permissions`); the persona is
-# appended here, because a lifecycle@1 `interactive` tail was not applied by
-# sbx v0.51.0 (spike S3).
-CMD ["--append-system-prompt-file", "/home/agent/ROLE.md"]
+# sbx launches the agent as the image's Entrypoint + Cmd. The base Entrypoint is
+# `claude` (sbx/claude 2.1.341 moved --dangerously-skip-permissions out of
+# Entrypoint), so Cmd supplies both the bypass flag and the persona; a
+# lifecycle@1 `interactive` tail was not applied by sbx v0.51.0 (spike S3).
+CMD ["--dangerously-skip-permissions", "--append-system-prompt-file", "/home/agent/ROLE.md"]
 
 
 FROM common AS codex-generated
