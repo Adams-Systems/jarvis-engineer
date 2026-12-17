@@ -232,7 +232,7 @@ claude_cases() {
 
 	check "$kit is built on the published claude kit, pinned by digest" \
 		'PINNED' \
-		"$(grep -qE '^FROM docker\.io/docker/sbx-kit-claude:[^ ]+@sha256:[0-9a-f]{64} AS base-claude$' Dockerfile && echo PINNED || echo UNPINNED)"
+		"$(grep -qE '^FROM docker\.io/sbx/claude:[^ ]+@sha256:[0-9a-f]{64} AS base-claude$' Dockerfile && echo PINNED || echo UNPINNED)"
 
 	# Hook environments are deny-by-default in the spec (sbx v0.51.0 does not
 	# enforce it yet): a hook that reads a variable it does not declare skips
@@ -323,7 +323,7 @@ codex_cases() {
 
 	check "$kit is built on the published codex kit, pinned by digest" \
 		'PINNED' \
-		"$(grep -qE '^FROM docker\.io/docker/sbx-kit-codex:[^ ]+@sha256:[0-9a-f]{64} AS base-codex$' Dockerfile && echo PINNED || echo UNPINNED)"
+		"$(grep -qE '^FROM docker\.io/sbx/codex:[^ ]+@sha256:[0-9a-f]{64} AS base-codex$' Dockerfile && echo PINNED || echo UNPINNED)"
 
 	check "$kit declares the variables its hooks read" \
 		'DECLARED' "$(undeclared_env "$kit")"

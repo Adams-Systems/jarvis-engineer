@@ -16,10 +16,6 @@ cd "$(dirname "$0")/.."
 IMAGE="${1:-jarvis-engineer:codex}"
 HOOKS_DIR=/usr/local/share/ai-memory/hooks
 
-# The codex-docker base installs npm globals here (spike S10, same prefix as
-# the Claude image); the MCP servers live under it.
-NPM_PREFIX=/usr/local/share/npm-global
-
 # The codex CLI entry point on the published kit (a symlink into /opt/codex);
 # startup steps call codex by this absolute path.
 CODEX=/usr/local/bin/codex
@@ -317,21 +313,23 @@ check 'go tools are on the agent PATH' \
 	'for t in govulncheck gotestsum dlv mockgen swag goimports; do command -v "$t" >/dev/null || { echo "MISSING $t"; exit 0; }; done; echo TOOLS_OK'
 
 # Driven by config.json's mcpServers, read from the copy inside the image (this
-# script needs only docker, not jq). The name is the spec minus its version (the
-# last `@` that is not the scope).
-check 'every mcpServers entry is installed under the npm prefix' \
+# script needs only docker, not jq). Uses `npm root -g` rather than a hardcoded
+# prefix so base-image layout differences do not cause false failures.
+check 'every mcpServers entry is installed under the global npm root' \
 	'MCP_OK' \
-	"node -e '
-	  const fs = require(\"fs\");
-	  const cfg = JSON.parse(fs.readFileSync(\"/usr/local/share/jarvis-engineer/config.json\", \"utf8\"));
-	  const list = cfg.mcpServers || [];
-	  if (list.length === 0) { console.log(\"EMPTY_LIST\"); process.exit(0); }
-	  for (const spec of list) {
-	    const name = spec.slice(1).includes(\"@\") ? spec.replace(/@[^@]*\$/, \"\") : spec;
-	    if (!fs.existsSync(\"$NPM_PREFIX/lib/node_modules/\" + name)) { console.log(\"MISSING \" + name); process.exit(0); }
-	  }
-	  console.log(\"MCP_OK\");
-	'"
+	'root="$(npm root -g)";
+	 node -e "
+	   const fs = require(\"fs\");
+	   const root = process.argv[1];
+	   const cfg = JSON.parse(fs.readFileSync(\"/usr/local/share/jarvis-engineer/config.json\", \"utf8\"));
+	   const list = cfg.mcpServers || [];
+	   if (list.length === 0) { console.log(\"EMPTY_LIST\"); process.exit(0); }
+	   for (const spec of list) {
+	     const name = spec.slice(1).includes(\"@\") ? spec.replace(/@[^@]*\$/, \"\") : spec;
+	     if (!fs.existsSync(root + \"/\" + name)) { console.log(\"MISSING \" + name); process.exit(0); }
+	   }
+	   console.log(\"MCP_OK\");
+	 " "$root"'
 
 # postgres-mcp needs Node 22+; an older base would install it and fail at start.
 check 'node is new enough for postgres-mcp' \

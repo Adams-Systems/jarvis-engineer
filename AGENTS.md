@@ -203,15 +203,15 @@ section "Host setup", because agents in other projects cannot read this file.
 ### Image (`Dockerfile`, targets `claude`, `codex` and `antigravity`)
 
 One multi-stage `Dockerfile` builds all three images. `ARG AGENT` selects the base:
-`base-claude` is Docker's published v3 Claude kit `docker.io/docker/sbx-kit-claude:2.1.314`,
-`base-codex` its Codex kit `docker.io/docker/sbx-kit-codex:0.166.0`, and
+`base-claude` is Docker's published v3 Claude kit `docker.io/sbx/claude:2.1.341`,
+`base-codex` its Codex kit `docker.io/sbx/codex:0.175.0`, and
 `base-antigravity` Docker's published Antigravity image `docker.io/sbx/antigravity-image:latest`, each pinned by index digest
 (sbx refuses unpinned published kits). All three carry a real nested Docker daemon and the
 `com.docker.sandboxes.start-docker` label, plus go, node and the agent CLI (`claude` in
 `~/.local/bin`, `codex` at `/usr/local/bin/codex`, `agy` at `/home/agent/.local/bin/agy`). Unlike Claude and Codex (which set the agent in `ENTRYPOINT`), the Antigravity base has `ENTRYPOINT ["tini", "--"]` and puts `agy --dangerously-skip-permissions` in `CMD`. They no
-longer share a base: the codex and antigravity images are built on `shell-docker` (Ubuntu,
-node 22), while the claude kit from 2.1.314 is built on a Docker Hardened Images Debian template
-(node 24, go 1.26.10) that exports `HOME=/home/agent`, which is why the `Dockerfile`'s `common`
+longer share a base: the antigravity image is built on `shell-docker` (Ubuntu,
+node 22), while the claude and codex kits are built on Docker Hardened Images Debian trixie templates
+(which dropped preinstalled Node/npm, so `common` installs `nodejs-24` and `npm` when absent) that export `HOME=/home/agent`, which is why the `Dockerfile`'s `common`
 stage switches `HOME` to `/root` for its root build steps and restores it at the end. A recipe built `FROM` a kit does not inherit its descriptor, which is
 why each kit descriptor restates the capabilities it still needs (see "Claude kit" below). The `common` stage is `FROM base-${AGENT}`; the `claude`, `codex`, and `antigravity` stages are
 `FROM common` and add the agent-specific layers. `make build <agent>` passes `--target` and `AGENT`
@@ -260,8 +260,8 @@ The `claude` stage adds:
   `/home/agent` after plugins and third-party skills so `shared/` edits keep those download layers
   cached. A v3 kit has no `files/home` injection; sbx keeps the image's home on create, so the
   image carries the kit content
-- `CMD ["--append-system-prompt-file", "/home/agent/ROLE.md"]`, appended to the base's
-  `claude --dangerously-skip-permissions` entrypoint (sbx v0.51.0 ignored a lifecycle `interactive`
+- `CMD ["--dangerously-skip-permissions", "--append-system-prompt-file", "/home/agent/ROLE.md"]`,
+  appended to the base's `claude` entrypoint (sbx v0.51.0 ignored a lifecycle `interactive`
   tail)
 
 - the Claude Code plugins listed in `config.json`, baked via `scripts/install-claude-plugins.sh`,
@@ -345,7 +345,7 @@ needs from the published one (marked "from docker/sbx-kit-claude:2.1.267": the n
 `agent-context@1` guidance in `agent/claude/claude-context.md`, a repo copy of the text the
 published kit once shipped as a file and, from 2.1.314, inlines in its descriptor). Re-copy those
 blocks from `/usr/share/sandbox/kit/claude/kit.yaml` in the image when the base pin moves. **Not yet
-done for 2.1.314:** the image is on 2.1.314 but these blocks are still the 2.1.267 copies. Upstream
+done for 2.1.341:** the image is on 2.1.341 but these blocks are still the 2.1.267 copies. Upstream
 since added `agent-sessions@1` and `agent-interactive-sessions@1`, the `sbx-claude-hook` binary in its
 hooks and status line, an install hook that creates and chowns `~/.claude` before the settings seed, `model` and `reasoningEffort` kit args
 that its settings hook writes, a shorter network allowlist, and dropped the `console.anthropic.com`

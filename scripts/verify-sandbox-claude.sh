@@ -209,9 +209,14 @@ check 'compose plugin reaches the nested engine' \
 # actually reaches the agent is only observable here.
 check 'baked plugins survive sandbox creation' \
 	"enabled=$PLUGIN_COUNT disabled=0" \
-	'e=$(claude plugin list --json | grep -c "\"enabled\": true");
-	 d=$(claude plugin list --json | grep -c "\"enabled\": false");
-	 echo "enabled=$e disabled=$d"'
+	'claude plugin list --json | node -e "
+	  const cfg = require(\"/usr/local/share/jarvis-engineer/config.json\").plugins;
+	  const list = JSON.parse(require(\"fs\").readFileSync(0, \"utf8\"));
+	  const byId = new Map(list.map(p => [p.id, p]));
+	  const enabled = cfg.filter(id => byId.get(id)?.enabled === true).length;
+	  const disabled = cfg.filter(id => byId.get(id)?.enabled === false).length;
+	  console.log(\"enabled=\" + enabled + \" disabled=\" + disabled);
+	"'
 
 # `ai-memory install-hooks --apply` rewrites settings.json on every start. It is
 # documented as preserving unrelated entries; this is what proves it, because
@@ -280,7 +285,13 @@ check 'after a restart, exactly one ai-memory server runs' \
 
 check 'after a restart, the memory store and plugins are intact' \
 	"store=/var/lib/ai-memory enabled=$PLUGIN_COUNT" \
-	'echo "store=$AI_MEMORY_DATA_DIR enabled=$(claude plugin list --json | grep -c "\"enabled\": true")"'
+	'e=$(claude plugin list --json | node -e "
+	  const cfg = require(\"/usr/local/share/jarvis-engineer/config.json\").plugins;
+	  const list = JSON.parse(require(\"fs\").readFileSync(0, \"utf8\"));
+	  const byId = new Map(list.map(p => [p.id, p]));
+	  console.log(cfg.filter(id => byId.get(id)?.enabled === true).length);
+	");
+	 echo "store=$AI_MEMORY_DATA_DIR enabled=$e"'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ $fail -eq 0 ]]
