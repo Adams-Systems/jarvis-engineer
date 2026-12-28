@@ -40,7 +40,7 @@ ARG AGENT=missing
 # the capabilities it needs.
 FROM docker.io/docker/sbx-kit-claude:2.1.314@sha256:5698d4430c206770c1243c7ac08a504133b0c31b2ae6ef002efb46653b156b76 AS base-claude
 FROM docker.io/docker/sbx-kit-codex:0.166.0@sha256:179f79321d55be5c826e0aa4531f2389193bcc3f5785ca1c8ddef95d995e7d0c AS base-codex
-FROM docker.io/sbx/antigravity-image:latest@sha256:d547374ee20917275e9991d05a68d0a2fe9898f801a15c0147394af4997d5839 AS base-antigravity
+FROM docker.io/sbx/antigravity-image:latest@sha256:255d46c362e0d13d1e11a26af726347f12556467da280618151c927c48b7053a AS base-antigravity
 
 FROM base-claude AS base-missing
 # The classic builder (DOCKER_BUILDKIT=0) builds every stage up to --target,
